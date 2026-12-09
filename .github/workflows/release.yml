@@ -1,0 +1,50 @@
+name: Release CLI
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the release tag
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: git clone --depth 1 --single-branch --branch "$RELEASE_TAG" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Test
+        run: go test -race ./...
+      - name: Build archives and checksums
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          CGO_ENABLED: "0"
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]
+          mkdir -p dist
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          for os in darwin linux; do
+            for arch in arm64 amd64; do
+              archive="setrelay-${RELEASE_TAG}-${os}-${arch}.tar.gz"
+              GOOS="$os" GOARCH="$arch" go build -trimpath \
+                -ldflags "-s -w -X main.version=$RELEASE_TAG" \
+                -o "$scratch/setrelay" ./cmd/setrelay
+              tar -C "$scratch" -czf "dist/$archive" setrelay
+            done
+          done
+          (cd dist && sha256sum ./*.tar.gz > SHA256SUMS)
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        shell: bash
+        run: gh release create "$RELEASE_TAG" --verify-tag --generate-notes dist/*

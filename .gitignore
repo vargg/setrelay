@@ -1,0 +1,20 @@
+.DS_Store
+
+# Local build outputs and IDE settings
+/setrelay
+/bin/
+.gradle/
+.kotlin/
+.idea/
+*.iml
+build/
+local.properties
+
+# Workout data and local credentials
+/plan.yaml
+/log/
+.setrelay/
+*.pairing.json
+*.jks
+*.keystore
+*.key
