@@ -66,6 +66,7 @@
     <string name="load">Load (kg)</string>
     <string name="assist_load">Assistance (kg)</string>
     <string name="log_set">Save set</string>
+    <string name="fill_from_last_set">Fill from last set</string>
     <string name="add_extra_set">Save extra set</string>
     <string name="save_set">Save changes</string>
     <string name="logged_set">%1$d. %2$s</string>

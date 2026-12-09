@@ -147,7 +147,9 @@ internal class WorkoutStore(private val db: RelayDatabase, private val clock: Cl
         check(session.state == DRAFT)
         val workout = readWorkout(session)
         require(workout.exercises.any { it.sets.isNotEmpty() }) { "Record at least one set to finish." }
-        dao.updateSession(session.copy(state = PENDING, completedAt = Instant.now(clock).toString()))
+        val completed = session.copy(state = PENDING, completedAt = Instant.now(clock).toString())
+        dao.updateSession(completed)
+        workout.copy(session = completed)
     }
 
     suspend fun discard(id: String) = db.withTransaction {

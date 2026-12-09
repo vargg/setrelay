@@ -95,14 +95,19 @@ private fun RelayScreen(model: RelayViewModel) {
     LaunchedEffect(state.message) {
         state.message?.let {
             snackbar.showSnackbar(it)
-            model.dismissMessage()
+            model.dismissMessage(it)
         }
     }
     val selected = state.selected
     val local = state.local
     val draft = local?.draft
-    LaunchedEffect(draft?.session?.uuid) {
-        if (draft == null) review = false
+    LaunchedEffect(draft?.session?.uuid, selected?.session?.uuid) {
+        if (review && selected != null) {
+            tab = Tab.HISTORY
+            review = false
+        } else if (draft == null) {
+            review = false
+        }
     }
     BackHandler(selected != null || review || showLatest || tab != Tab.PLAN) {
         when {
@@ -166,8 +171,6 @@ private fun RelayScreen(model: RelayViewModel) {
                     changeDate = { model.changeDate(draft.session.uuid, it) },
                 ) {
                     model.finish(draft.session.uuid)
-                    review = false
-                    tab = Tab.HISTORY
                 }
                 showLatest && local?.snapshot != null -> LatestScreen(local.snapshot) { showLatest = false }
                 tab == Tab.CONNECTION -> ConnectionScreen(

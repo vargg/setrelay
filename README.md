@@ -8,7 +8,7 @@ From the source repository, run `make` to build both the CLI and the debug APK.
 `make cli` builds `bin/setrelay` and `make app` builds `android/app/build/outputs/apk/debug/app-debug.apk`.
 The Makefile uses the standard Android Studio JDK and SDK locations on macOS. Set `JAVA_HOME` and `ANDROID_HOME` if yours are elsewhere.
 
-For regular use, run the CLI against your separate workout data directory.
+For regular use, run the CLI against your separate workout data directory. Start with the [guide to writing and updating `plan.yaml`](docs/plan-guide.md) for a complete example and the validation rules.
 
 ```sh
 ./bin/setrelay validate --data-dir "$HOME/notes/workoutlog"
@@ -60,6 +60,14 @@ To remove a workout before its first upload attempt, open it under **Workouts** 
 **Connection → Reset app data** clears the cached plan, pairing, and all workouts stored on the phone, including unsynced workouts. Workouts already saved on your Mac stay there. Scan a QR code to pair again.
 
 You can choose any workout on any date. A dated `set_overrides` rule applies on its own dates. On other days, the workout uses its default set count. Older plans can retain their `block` stanza for reference.
+
+## Use two phones with one server
+
+Pair the first phone, then restart the server with `--pair` and the same data directory to get a fresh QR code for the second phone. The first phone stays paired. Both phones can use **Sync** with the same server.
+
+- Each phone keeps its own drafts, pending uploads, and **Workouts** list. Both download the same plan and see results from the shared archive in **Latest results** after syncing.
+- If both phones log workout A on the same date, the server saves two separate records. If both describe the same real workout, keep the intended record in the server's YAML archive. **Latest results** uses the workout date first and then the completion time for workouts logged on the same day.
+- Retrying an upload of the same record is safe. If the same unique session ID arrives with different contents, the server keeps the saved YAML and the phone shows **Conflict**.
 
 ## Convert older CSV workouts
 

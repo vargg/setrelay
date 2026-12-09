@@ -49,7 +49,8 @@ internal fun LogWorkout(
     val open = if (collapsed) null else expanded
         ?: draft.exercises.firstOrNull { !it.row.skipped && it.sets.size < target }?.row?.id
     if (choosing) ExercisePicker(
-        ((latestSnapshot?.catalog ?: emptyList()) + draft.plan.catalog).distinctBy { it.name }.sortedBy { it.name },
+        (latestSnapshot?.catalog.orEmpty() + draft.plan.catalog)
+            .distinctBy { it.id }.distinctBy { it.name }.sortedBy { it.name },
         close = { choosing = false },
         choose = {
             model.choose(swapId, it)
@@ -124,7 +125,8 @@ private fun ExerciseCard(
     val editable = entry.sets.find { it.position == editing }
     val plannedKg = slot?.takeIf { it.exercise.id == row.exerciseId }?.startKg
     val previousKg = previous?.sets?.firstOrNull()?.takeIf { it.loadType == row.loadType }?.kg
-    val initialKg = editable?.kg ?: entry.sets.lastOrNull()?.kg ?: previousKg ?: plannedKg.orEmpty()
+    val lastSet = entry.sets.lastOrNull()
+    val initialKg = editable?.kg ?: lastSet?.kg ?: previousKg ?: plannedKg.orEmpty()
     val count = entry.sets.size
     var reps by rememberSaveable(row.id, row.exerciseId, count, editing) { mutableStateOf(editable?.reps?.toString().orEmpty()) }
     var kg by rememberSaveable(row.id, row.exerciseId, count, editing) { mutableStateOf(initialKg) }
@@ -173,6 +175,17 @@ private fun ExerciseCard(
                     }
                 }
                 SetFields(row, reps, { reps = it }, kg, { kg = it }, busy)
+                if (editing == null && lastSet != null) {
+                    TextButton(
+                        onClick = {
+                            reps = lastSet.reps.toString()
+                            if (row.loadType != BODYWEIGHT) kg = lastSet.kg.orEmpty()
+                        },
+                        enabled = !busy,
+                    ) {
+                        Text(stringResource(R.string.fill_from_last_set))
+                    }
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val valid = (reps.toIntOrNull()?.let { it in 1..1000 } == true) &&
                         validLoad(row.loadType, if (row.loadType == BODYWEIGHT) null else kg.trim().replace(',', '.'))
