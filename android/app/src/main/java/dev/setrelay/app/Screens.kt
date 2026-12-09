@@ -1,0 +1,233 @@
+package dev.setrelay.app
+
+import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import java.time.LocalDate
+import java.time.format.TextStyle
+import java.util.Locale
+
+internal val BodyPadding = PaddingValues(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 24.dp)
+internal val ItemSpacing = Arrangement.spacedBy(12.dp)
+internal val CardPadding = Modifier.fillMaxWidth().padding(16.dp)
+
+@Composable
+internal fun PageTitle(@StringRes title: Int, subtitle: String? = null) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(stringResource(title), style = MaterialTheme.typography.headlineMedium)
+        if (subtitle != null) Secondary(subtitle)
+    }
+}
+
+@Composable
+internal fun Secondary(text: String) {
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+internal fun PlanScreen(
+    snapshot: Snapshot?,
+    history: List<SessionRow>,
+    busy: Boolean,
+    begin: (Workout) -> Unit,
+    showLatest: () -> Unit,
+) {
+    val today = LocalDate.now()
+    LazyColumn(contentPadding = BodyPadding, verticalArrangement = ItemSpacing) {
+        item {
+            val subtitle = when {
+                snapshot == null -> stringResource(R.string.no_plan)
+                today in snapshot.start..snapshot.end -> stringResource(R.string.active_block, snapshot.start.toString(), snapshot.end.toString())
+                else -> stringResource(R.string.manual_block, snapshot.start.toString(), snapshot.end.toString())
+            }
+            PageTitle(R.string.training_plan, subtitle)
+        }
+        if (snapshot != null) {
+            items(snapshot.workouts, key = { it.id }) { workout ->
+                val todayWeek = today.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+                val performed = history.any { it.date == today.toString() && it.workoutId == workout.id }
+                val scheduled = today in snapshot.start..snapshot.end && workout.weekday == todayWeek && !performed
+                Card(
+                    onClick = { begin(workout) },
+                    enabled = !busy,
+                    colors = if (scheduled) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                        else CardDefaults.cardColors(),
+                ) {
+                    Column(CardPadding, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("${workout.id}  ·  ${workout.name}", style = MaterialTheme.typography.titleLarge)
+                        val exercises = pluralStringResource(R.plurals.exercise_count, workout.slots.size, workout.slots.size)
+                        val target = workout.targetSets(today)
+                        val details = if (workout.optional) stringResource(R.string.optional_label)
+                            else pluralStringResource(R.plurals.sets_each, target, target)
+                        Secondary("$exercises · $details")
+                        Secondary(workout.slots.joinToString(" · ") { it.exercise.name })
+                    }
+                }
+            }
+            item { TextButton(onClick = showLatest) { Text(stringResource(R.string.latest_results)) } }
+        }
+    }
+}
+
+@Composable
+internal fun LatestScreen(snapshot: Snapshot, back: () -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val results = snapshot.catalog.filter { it.id in snapshot.latest && it.name.contains(query.trim(), ignoreCase = true) }
+    LazyColumn(contentPadding = BodyPadding, verticalArrangement = ItemSpacing) {
+        item {
+            TextButton(onClick = back) { Text(stringResource(R.string.back)) }
+            PageTitle(R.string.latest_results)
+        }
+        item {
+            OutlinedTextField(query, { query = it }, label = { Text(stringResource(R.string.find_exercise)) },
+                singleLine = true, modifier = Modifier.fillMaxWidth())
+        }
+        if (results.isEmpty()) item { Secondary(stringResource(R.string.no_results)) }
+        items(results, key = { it.id }) { exercise ->
+            val result = snapshot.latest.getValue(exercise.id)
+            Card {
+                Column(CardPadding, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(exercise.name, style = MaterialTheme.typography.titleMedium)
+                    Secondary(result.date.toString())
+                    ResultLine(result.sets)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ConnectionScreen(
+    connection: Connection,
+    busy: Boolean,
+    save: (String, String) -> Unit,
+    importPairing: () -> Unit,
+) {
+    var host by rememberSaveable(connection.host) { mutableStateOf(connection.host) }
+    var port by rememberSaveable(connection.port) { mutableStateOf(connection.port.toString()) }
+    LazyColumn(contentPadding = BodyPadding, verticalArrangement = ItemSpacing) {
+        item { PageTitle(R.string.connection, stringResource(R.string.connection_instructions)) }
+        item {
+            Card {
+                Column(CardPadding, verticalArrangement = ItemSpacing) {
+                    Text(stringResource(if (connection.paired) R.string.paired else R.string.not_paired),
+                        style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = importPairing, enabled = !busy) { Text(stringResource(R.string.import_pairing)) }
+                }
+            }
+        }
+        item {
+            OutlinedTextField(host, { host = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.host)) },
+                enabled = !busy, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+        }
+        item {
+            OutlinedTextField(port, { port = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.port)) },
+                enabled = !busy, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        }
+        item {
+            Button(onClick = { save(host, port) }, enabled = !busy) { Text(stringResource(R.string.save_address)) }
+        }
+    }
+}
+
+@Composable
+internal fun HistoryScreen(history: List<SessionRow>, busy: Boolean, open: (String) -> Unit) {
+    LazyColumn(contentPadding = BodyPadding, verticalArrangement = ItemSpacing) {
+        item { PageTitle(R.string.workouts, if (history.isEmpty()) stringResource(R.string.no_workouts) else null) }
+        items(history, key = { it.uuid }) { workout ->
+            Card(onClick = { open(workout.uuid) }, enabled = !busy) {
+                Row(CardPadding, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(R.string.workout_id, workout.workoutId), style = MaterialTheme.typography.titleMedium)
+                        Secondary(workout.date)
+                    }
+                    Text(stringResource(statusLabel(workout.state)), style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+    }
+}
+
+@StringRes
+private fun statusLabel(state: String): Int = when (state) {
+    CONFLICT -> R.string.conflict
+    SYNCED -> R.string.synced
+    DRAFT -> R.string.workout_in_progress
+    else -> R.string.pending
+}
+
+@Composable
+internal fun ReviewWorkout(record: LoggedWorkout, draft: Boolean, busy: Boolean, back: () -> Unit, finish: () -> Unit) {
+    val recorded = record.exercises.filter { it.sets.isNotEmpty() }
+    LazyColumn(contentPadding = BodyPadding, verticalArrangement = ItemSpacing) {
+        item {
+            TextButton(onClick = back) { Text(stringResource(R.string.back)) }
+            PageTitle(if (draft) R.string.review_workout else R.string.workout_summary)
+            Secondary("${record.workout.id}  ·  ${record.workout.name}  ·  ${record.date}")
+            if (!draft) Secondary(stringResource(statusLabel(record.session.state)))
+            if (record.session.state == CONFLICT) Text(stringResource(R.string.conflict_details))
+        }
+        if (recorded.isEmpty()) item { Secondary(stringResource(R.string.record_first)) }
+        items(recorded, key = { it.row.id }) { exercise ->
+            Card {
+                Column(CardPadding, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(exercise.row.name, style = MaterialTheme.typography.titleMedium)
+                    val planned = exercise.row.plannedSlot?.let { record.workout.slots.getOrNull(it)?.exercise?.name }
+                    if (planned != null && exercise.row.name != planned) {
+                        Secondary(stringResource(R.string.substituted_for, planned))
+                    }
+                    ResultLine(exercise.sets.map { it.value() })
+                }
+            }
+        }
+        val unrecorded = record.exercises.filter { it.sets.isEmpty() }
+        if (unrecorded.isNotEmpty()) item {
+            Secondary(stringResource(R.string.not_recorded, unrecorded.joinToString(", ") { it.row.name }))
+        }
+        if (draft) item {
+            Button(onClick = finish, enabled = !busy && recorded.isNotEmpty()) { Text(stringResource(R.string.finish_workout)) }
+        }
+    }
+}
+
+@Composable
+internal fun ResultLine(sets: List<WorkingSet>) {
+    Text(sets.map { setText(it) }.joinToString("   ·   "), style = MaterialTheme.typography.bodyLarge)
+}
+
+@Composable
+internal fun setText(set: WorkingSet): String =
+    stringResource(R.string.reps_load, set.reps, loadText(set.loadType, set.kg))
+
+@Composable
+internal fun loadText(type: String, kg: String?): String = when {
+    type == BODYWEIGHT -> stringResource(R.string.bodyweight)
+    kg == null -> stringResource(R.string.no_load)
+    type == ASSISTANCE -> stringResource(R.string.assistance_kg, kg)
+    else -> stringResource(R.string.resistance_kg, kg)
+}

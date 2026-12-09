@@ -18,8 +18,8 @@ Load the relevant `SKILL.md` and any referenced sections before working in these
 
 ## Build and verify
 
-- From the repo root, run `go test ./...`, `go vet ./...`, and `go build -o bin/setrelay ./cmd/setrelay`. Smoke-test the executable with `./bin/setrelay version`.
-- For Android builds from the shell on macOS, use `export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"` and `export ANDROID_HOME="$HOME/Library/Android/sdk"` if the environment does not already point to the JDK and SDK. Use `./gradlew :android:app:assembleDebug :android:app:lintDebug` from the repo root. The APK is at `android/app/build/outputs/apk/debug/app-debug.apk`.
+- From the repo root, run `make` for both local builds, or `make cli` and `make app` individually. The executable is at `bin/setrelay` and the APK is at `android/app/build/outputs/apk/debug/app-debug.apk`.
+- Run `make test` for Go verification and `make test-android` with a phone or emulator attached for Android lint and instrumentation tests. The Makefile finds the standard macOS JDK and SDK locations. Set `JAVA_HOME` and `ANDROID_HOME` for custom locations.
 - Use the root Gradle wrapper and the version catalog in `gradle/libs.versions.toml`. Keep Kotlin and the Compose compiler plugin aligned with the Android Gradle plugin.
 
 ## Data and sync

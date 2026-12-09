@@ -1,0 +1,19 @@
+schema_version: 1
+block: {start: 2026-09-28, end: 2026-11-22}
+exercises:
+  - {id: row, name: Low Row, load_type: resistance}
+  - {id: gravitron, name: Gravitron, load_type: assistance}
+  - {id: leg-raise, name: Leg Raise, load_type: bodyweight}
+workouts:
+  - id: A
+    name: Monday
+    weekday: Monday
+    optional: false
+    warmup: [Elliptical 5 min]
+    default_sets: 3
+    set_overrides:
+      - {start: 2026-09-28, end: 2026-10-04, sets: 2}
+    slots:
+      - {exercise_id: row, min_reps: 6, max_reps: 10, start_kg: "57.5"}
+      - {exercise_id: gravitron, min_reps: 6, max_reps: 10, start_kg: "14", superset: pair}
+      - {exercise_id: leg-raise, min_reps: 10, max_reps: 15, superset: pair}
