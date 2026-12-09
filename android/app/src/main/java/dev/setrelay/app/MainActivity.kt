@@ -189,7 +189,7 @@ private fun RelayScreen(model: RelayViewModel) {
                 local == null -> if (state.busy) CircularProgressIndicator(Modifier.align(Alignment.Center))
                     else Text(stringResource(R.string.storage_unavailable), Modifier.padding(20.dp))
                 tab == Tab.HISTORY -> HistoryScreen(local.history, state.busy, model::open)
-                draft != null -> LogWorkout(draft, local.snapshot, state.busy, model) { review = true }
+                draft != null -> LogWorkout(draft, local.snapshot, state.busy, state.rest, model) { review = true }
                 else -> PlanScreen(local.snapshot, local.history, state.busy, model::begin) { showLatest = true }
             }
         }

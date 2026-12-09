@@ -96,6 +96,25 @@ func TestLegacyBlockIsIgnored(t *testing.T) {
 	}
 }
 
+func TestRestSecondsIsOptionalAndBounded(t *testing.T) {
+	store := fixtureStore(t)
+	path := filepath.Join(store.Dir, "plan.yaml")
+	if got := requireBootstrap(t, store).Plan.Workouts[0].RestSeconds; got != nil {
+		t.Fatalf("omitted rest_seconds = %d, want nil", *got)
+	}
+	replaceFile(t, path, "default_sets: 3", "default_sets: 3\n    rest_seconds: 90")
+	if got := requireBootstrap(t, store).Plan.Workouts[0].RestSeconds; got == nil || *got != 90 {
+		t.Fatalf("rest_seconds = %v, want 90", got)
+	}
+	for _, value := range []string{"0", "601"} {
+		replaceFile(t, path, "rest_seconds: 90", "rest_seconds: "+value)
+		if _, err := store.Bootstrap(); err == nil {
+			t.Fatalf("rest_seconds %s was accepted", value)
+		}
+		replaceFile(t, path, "rest_seconds: "+value, "rest_seconds: 90")
+	}
+}
+
 func TestHistoryAndExport(t *testing.T) {
 	store := fixtureStore(t)
 	initial := requireBootstrap(t, store)

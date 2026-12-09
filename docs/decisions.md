@@ -16,6 +16,10 @@ Retroactive logging matters when a workout is entered the next day or reconstruc
 
 The previous workout gives the user a practical starting load, especially when it differs from the written plan. Keep both visible so the user can judge whether to follow the plan or repeat the last load. Start reps blank so each set records what the user actually completed. (`047ff3e`)
 
+## Keep the rest countdown in the plan and on screen
+
+Rest length belongs to the workout in `plan.yaml`, so the Mac stays the single place to change training targets. The phone reads it from the plan snapshot a draft started with, so a plan edit during a session cannot change the countdown, the same rule that protects targets. The countdown runs only while SetRelay is open and is not restored after the app is killed. A notification would need a permission and background scheduling for a small convenience, so it waits until a user asks for it. Rest starts when a new set is saved. Editing an earlier set does not restart it.
+
 ## Make pairing easy and keep syncing deliberate
 
 The first version used a pairing file carrying a shared credential. Copying that file to the phone made setup depend on a separate transfer and left a reusable credential in the copied file. The QR flow uses an expiring invitation to establish trust in the server and enroll the phone with its own credential. Keeping server identity independent of the network address lets a paired phone reconnect after an address change while preserving HTTPS verification. (`047ff3e`, `6f8e6a1`)

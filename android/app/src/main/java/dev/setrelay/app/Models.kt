@@ -2,10 +2,13 @@ package dev.setrelay.app
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.math.BigDecimal
 import java.time.LocalDate
 
 internal const val SCHEMA_VERSION = 1
 internal val WORKOUT_SET_TARGETS = 1..100
+internal val REST_SECONDS = 1..600
+internal const val STEP_KG = "2.5"
 internal const val BODYWEIGHT = "bodyweight"
 internal const val RESISTANCE = "resistance"
 internal const val ASSISTANCE = "assistance"
@@ -43,6 +46,14 @@ internal fun validLoad(loadType: String, kg: String?): Boolean = when (loadType)
     else -> false
 }
 
+// Steps a typed load by delta kilograms. Unparseable or negative text counts as zero, and
+// a step that would exceed the nine integer digits validLoad accepts leaves the text unchanged.
+internal fun stepLoad(current: String, delta: BigDecimal): String {
+    val value = current.trim().replace(',', '.').toBigDecimalOrNull()?.takeIf { it.signum() >= 0 } ?: BigDecimal.ZERO
+    val next = (value + delta).max(BigDecimal.ZERO).stripTrailingZeros()
+    return if (next.precision() - next.scale() > 9) current else next.toPlainString()
+}
+
 internal data class Slot(
     val exercise: Exercise,
     val minReps: Int,
@@ -61,6 +72,7 @@ internal data class Workout(
     val defaultSets: Int,
     val overrides: List<SetOverride>,
     val slots: List<Slot>,
+    val restSeconds: Int? = null,
 ) {
     fun targetSets(date: LocalDate): Int =
         overrides.firstOrNull { date in it.start..it.end }?.sets ?: defaultSets
@@ -133,11 +145,13 @@ internal data class Snapshot(
             }
             require(slots.isNotEmpty())
             require(slots.mapNotNull { it.superset }.groupingBy { it }.eachCount().values.all { it >= 2 })
+            val rest = if (value.isNull("rest_seconds")) null else value.getInt("rest_seconds")
+            require(rest == null || rest in REST_SECONDS)
             val warmup = value.getJSONArray("warmup").let { array ->
                 List(array.length()) { array.getString(it) }
             }
             return Workout(id, name, weekday, value.getBoolean("optional"), warmup, value.optionalText("notes"),
-                defaults, overrides, slots)
+                defaults, overrides, slots, rest)
         }
 
         private fun readExercise(value: JSONObject) = Exercise(

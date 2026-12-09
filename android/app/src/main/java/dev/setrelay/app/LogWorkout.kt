@@ -22,6 +22,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -30,12 +31,15 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import java.math.BigDecimal
 
 @Composable
 internal fun LogWorkout(
     draft: LoggedWorkout,
     latestSnapshot: Snapshot?,
     busy: Boolean,
+    rest: RestTimer?,
     model: RelayViewModel,
     review: () -> Unit,
 ) {
@@ -49,8 +53,7 @@ internal fun LogWorkout(
     val open = if (collapsed) null else expanded
         ?: draft.exercises.firstOrNull { !it.row.skipped && it.sets.size < target }?.row?.id
     if (choosing) ExercisePicker(
-        (latestSnapshot?.catalog.orEmpty() + draft.plan.catalog)
-            .distinctBy { it.id }.distinctBy { it.name }.sortedBy { it.name },
+        pickerCatalog(latestSnapshot?.catalog.orEmpty(), draft.plan.catalog),
         close = { choosing = false },
         choose = {
             model.choose(swapId, it)
@@ -87,6 +90,7 @@ internal fun LogWorkout(
             val previous = draft.plan.latest[entry.row.exerciseId] ?: latestSnapshot?.latest?.get(entry.row.exerciseId)
             ExerciseCard(
                 entry, slot, previous, target, open == entry.row.id, busy, model,
+                restEndsAt = rest?.takeIf { it.sessionId == draft.session.uuid && it.entryId == entry.row.id }?.endsAtMillis,
                 toggle = {
                     collapsed = open == entry.row.id
                     expanded = entry.row.id
@@ -117,6 +121,7 @@ private fun ExerciseCard(
     expanded: Boolean,
     busy: Boolean,
     model: RelayViewModel,
+    restEndsAt: Long?,
     toggle: () -> Unit,
     swap: () -> Unit,
 ) {
@@ -204,6 +209,7 @@ private fun ExerciseCard(
                         TextButton(onClick = { editing = null }) { Text(stringResource(R.string.cancel)) }
                     }
                 }
+                restEndsAt?.let { RestCountdown(it) }
             }
             if (entry.sets.isEmpty()) Row {
                 TextButton(onClick = swap, enabled = !busy) { Text(stringResource(R.string.swap_exercise)) }
@@ -240,10 +246,40 @@ private fun SetFields(
         OutlinedTextField(reps, onReps, Modifier.weight(1f), label = { Text(stringResource(R.string.reps)) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, enabled = !busy)
         if (row.loadType != BODYWEIGHT) {
-            OutlinedTextField(kg, onLoad, Modifier.weight(1f),
-                label = { Text(stringResource(if (row.loadType == ASSISTANCE) R.string.assist_load else R.string.load)) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, enabled = !busy)
+            Column(Modifier.weight(1f)) {
+                OutlinedTextField(kg, onLoad, Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(if (row.loadType == ASSISTANCE) R.string.assist_load else R.string.load)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, enabled = !busy)
+                Row {
+                    val step = BigDecimal(STEP_KG)
+                    TextButton(onClick = { onLoad(stepLoad(kg, step.negate())) }, enabled = !busy) {
+                        Text(stringResource(R.string.load_decrease, STEP_KG))
+                    }
+                    TextButton(onClick = { onLoad(stepLoad(kg, step)) }, enabled = !busy) {
+                        Text(stringResource(R.string.load_increase, STEP_KG))
+                    }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun RestCountdown(endsAtMillis: Long) {
+    val remaining by produceState(endsAtMillis - System.currentTimeMillis(), endsAtMillis) {
+        while (value > 0) {
+            delay(1_000)
+            value = endsAtMillis - System.currentTimeMillis()
+        }
+    }
+    if (remaining > 0) {
+        // Round up so the display does not reach 0:00 before the rest is actually over.
+        val seconds = (remaining + 999) / 1000
+        Text(
+            stringResource(R.string.rest_remaining, "%d:%02d".format(seconds / 60, seconds % 60)),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
     }
 }
 

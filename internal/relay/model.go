@@ -36,6 +36,7 @@ type Workout struct {
 	Warmup       []string      `json:"warmup" yaml:"warmup"`
 	Notes        string        `json:"notes,omitempty" yaml:"notes,omitempty"`
 	DefaultSets  int           `json:"default_sets" yaml:"default_sets"`
+	RestSeconds  *int          `json:"rest_seconds,omitempty" yaml:"rest_seconds,omitempty"`
 	SetOverrides []SetOverride `json:"set_overrides" yaml:"set_overrides"`
 	Slots        []Slot        `json:"slots" yaml:"slots"`
 }
@@ -157,6 +158,9 @@ func (p Plan) Validate() error {
 			return fmt.Errorf("invalid or duplicate workout %q", workout.ID)
 		}
 		workouts[workout.ID] = true
+		if workout.RestSeconds != nil && (*workout.RestSeconds < 1 || *workout.RestSeconds > 600) {
+			return fmt.Errorf("invalid rest_seconds in workout %s: use 1 to 600", workout.ID)
+		}
 		if !slices.Contains([]string{"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}, workout.Weekday) {
 			return fmt.Errorf("invalid weekday for workout %s", workout.ID)
 		}

@@ -20,7 +20,11 @@ internal data class RelayState(
     val busy: Boolean = false,
     val syncing: Boolean = false,
     val message: String? = null,
+    val rest: RestTimer? = null,
 )
+
+// In-memory only: the rest timer is a foreground aid and is not restored after process death.
+internal data class RestTimer(val sessionId: String, val entryId: Long, val endsAtMillis: Long)
 
 internal class RelayViewModel(application: Application) : AndroidViewModel(application) {
     private val store = WorkoutStore(RelayDatabase.open(application))
@@ -35,7 +39,16 @@ internal class RelayViewModel(application: Application) : AndroidViewModel(appli
     fun begin(workout: Workout, date: LocalDate) = action { store.begin(workout.id, date) }
     fun changeDate(id: String, date: LocalDate) = action { store.changeDate(id, date) }
     fun changeTarget(id: String, target: Int?) = action { store.changeTarget(id, target) }
-    fun record(id: Long, position: Int?, reps: String, kg: String) = action { store.record(id, position, reps, kg) }
+    fun record(id: Long, position: Int?, reps: String, kg: String) = action {
+        val draft = mutable.value.local?.draft
+        store.record(id, position, reps, kg)
+        // Only a newly saved set starts rest; editing an earlier set does not.
+        val seconds = draft?.workout?.restSeconds
+        if (position == null && draft != null && seconds != null) {
+            val endsAt = System.currentTimeMillis() + seconds * 1000L
+            mutable.update { it.copy(rest = RestTimer(draft.session.uuid, id, endsAt)) }
+        }
+    }
     fun removeSet(id: Long, position: Int) = action { store.removeSet(id, position) }
     fun skip(id: Long, skipped: Boolean) = action { store.skip(id, skipped) }
     fun choose(id: Long?, exercise: Exercise) = action {
@@ -83,7 +96,7 @@ internal class RelayViewModel(application: Application) : AndroidViewModel(appli
     fun reset() = action {
         withContext(Dispatchers.IO) { sync.clearConnection() }
         store.reset()
-        mutable.update { it.copy(selected = null, message = getApplication<Application>().getString(R.string.app_reset)) }
+        mutable.update { it.copy(selected = null, rest = null, message = getApplication<Application>().getString(R.string.app_reset)) }
     }
 
     fun sync() = action(syncing = true) {
