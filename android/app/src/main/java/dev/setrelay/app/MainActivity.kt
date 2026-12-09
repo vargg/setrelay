@@ -6,7 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -43,6 +42,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.google.zxing.client.android.Intents
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<RelayViewModel>()
@@ -82,9 +84,14 @@ private fun RelayScreen(model: RelayViewModel) {
     var review by rememberSaveable { mutableStateOf(false) }
     var showLatest by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) model.importPairing(uri)
+    val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val code = result.contents
+        if (code != null) model.pair(code)
+        else if (result.originalIntent?.getBooleanExtra(Intents.Scan.MISSING_CAMERA_PERMISSION, false) == true) {
+            model.cameraPermissionMissing()
+        }
     }
+    val scanPrompt = stringResource(R.string.scan_prompt)
     LaunchedEffect(state.message) {
         state.message?.let {
             snackbar.showSnackbar(it)
@@ -150,6 +157,9 @@ private fun RelayScreen(model: RelayViewModel) {
                     changeDate = if (selected.session.state == PENDING) {
                         { date -> model.changeDate(selected.session.uuid, date) }
                     } else null,
+                    delete = if (selected.session.state == PENDING) {
+                        { model.deletePending(selected.session.uuid) }
+                    } else null,
                 ) {}
                 review && draft != null -> ReviewWorkout(
                     draft, true, state.busy, { review = false },
@@ -167,7 +177,11 @@ private fun RelayScreen(model: RelayViewModel) {
                     pendingCount = local?.history?.count { it.state == PENDING || it.state == FROZEN } ?: 0,
                     save = model::saveAddress,
                     sync = model::sync,
-                    importPairing = { picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+                    scan = {
+                        scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                            .setPrompt(scanPrompt).setBeepEnabled(false).setOrientationLocked(false))
+                    },
+                    reset = model::reset,
                 )
                 local == null -> if (state.busy) CircularProgressIndicator(Modifier.align(Alignment.Center))
                     else Text(stringResource(R.string.storage_unavailable), Modifier.padding(20.dp))

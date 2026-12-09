@@ -1,7 +1,6 @@
 package dev.setrelay.app
 
 import android.content.Context
-import android.net.Uri
 import android.util.Base64
 import okhttp3.Dns
 import okhttp3.HttpUrl
@@ -13,97 +12,109 @@ import okhttp3.ResponseBody
 import org.json.JSONObject
 import java.io.IOException
 import java.net.InetAddress
-import java.security.KeyStore
-import java.security.cert.CertificateFactory
-import java.security.cert.X509Certificate
+import java.time.Clock
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
-import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
-private const val PAIRING_LIMIT_BYTES = 32 * 1024L
 private const val BOOTSTRAP_LIMIT_BYTES = 8 * 1024 * 1024L
+private val jsonMediaType = "application/json".toMediaType()
 
-internal data class Connection(val host: String = "", val port: Int = 8443, val paired: Boolean = false)
-
-private data class Pairing(val name: String, val ca: X509Certificate, val token: String) {
-    companion object {
-        fun parse(raw: String): Pairing {
-            val json = JSONObject(raw)
-            require(json.getInt("schema_version") == SCHEMA_VERSION)
-            val name = json.getString("tls_name")
-            require(name == "setrelay.internal") { "Unknown SetRelay TLS name." }
-            val token = json.getString("token")
-            require(Regex("[A-Za-z0-9_-]{43}").matches(token))
-            require(Base64.decode(token, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP).size == 32)
-            val cert = CertificateFactory.getInstance("X.509")
-                .generateCertificate(json.getString("ca_pem").byteInputStream()) as X509Certificate
-            require(cert.basicConstraints >= 0) { "The pairing file must contain a CA certificate." }
-            cert.checkValidity()
-            return Pairing(name, cert, token)
-        }
-    }
-}
+internal data class Connection(
+    val host: String = "",
+    val port: Int = 8443,
+    val paired: Boolean = false,
+    val lastSyncMillis: Long? = null,
+)
 
 internal data class SyncResult(val uploaded: Int, val conflicts: Int)
 
-internal class Sync(private val context: Context, private val store: WorkoutStore) {
+internal class Sync(
+    context: Context,
+    private val store: WorkoutStore,
+    private val clock: Clock = Clock.systemUTC(),
+) {
     private val preferences = context.getSharedPreferences("connection", Context.MODE_PRIVATE)
 
-    fun connection(): Connection = Connection(
-        host = preferences.getString("host", "").orEmpty(),
-        port = preferences.getInt("port", 8443),
-        paired = preferences.contains("pairing"),
-    )
+    fun connection(): Connection {
+        val paired = preferences.contains("device_token") && preferences.contains("server_ca")
+        return Connection(
+            host = preferences.getString("host", "").orEmpty(),
+            port = preferences.getInt("port", 8443),
+            paired = paired,
+            lastSyncMillis = preferences.getLong("last_sync", 0L).takeIf { paired && it > 0 },
+        )
+    }
 
-    fun importPairing(uri: Uri) {
-        val raw = context.contentResolver.openInputStream(uri)?.buffered()?.use { input ->
-            val data = ByteArray(PAIRING_LIMIT_BYTES.toInt() + 1)
-            var used = 0
-            while (used < data.size) {
-                val count = input.read(data, used, data.size - used)
-                if (count < 0) break
-                used += count
+    suspend fun pair(raw: String) {
+        val code = PairingCode.parse(raw)
+        val inviteID = sha256Fingerprint(code.invite.toByteArray())
+        val token = if (preferences.getString("pending_invite", null) == inviteID) {
+            preferences.getString("pending_token", null)
+        } else null
+        val deviceToken = token ?: newDeviceToken().also {
+            check(preferences.edit().putString("pending_invite", inviteID).putString("pending_token", it).commit()) {
+                "Could not save the pairing attempt."
             }
-            require(used <= PAIRING_LIMIT_BYTES) { "This file is too large to be a pairing file." }
-            data.decodeToString(endIndex = used, throwOnInvalidSequence = true)
-        } ?: throw IOException("Could not open the pairing file.")
-        Pairing.parse(raw)
-        check(preferences.edit().putString("pairing", raw).commit()) { "Could not save pairing." }
+        }
+        val trust = PinnedCertificateAuthority(code.fingerprint)
+        withClient(code.address, trust) { client ->
+            val body = JSONObject().put("invite", code.invite).put("device_token", deviceToken)
+            val request = request(code.address, "v1", "pair", "redeem")
+                .post(body.toString().toRequestBody(jsonMediaType)).build()
+            client.newCall(request).execute().use { reply ->
+                when (reply.code) {
+                    204 -> Unit
+                    401, 409, 410 -> throw IOException("This pairing code is unavailable. Start the server with --pair for a new code.")
+                    else -> throw IOException("Pairing failed (HTTP ${reply.code}).")
+                }
+            }
+        }
+        val ca = checkNotNull(trust.acceptedAuthority)
+        val serializedCA = Base64.encodeToString(ca.encoded, Base64.NO_WRAP)
+        val switched = preferences.getString("server_ca", null) != serializedCA
+        // Clear only the downloaded plan when the server changes. Drafts have their own snapshots.
+        if (switched) store.clearCache()
+        val edit = preferences.edit()
+            .putString("host", code.address.host)
+            .putInt("port", code.address.port)
+            .putString("server_ca", serializedCA)
+            .putString("device_token", deviceToken)
+            .remove("pairing")
+            .remove("pending_invite")
+            .remove("pending_token")
+        if (switched) edit.remove("last_sync")
+        check(edit.commit()) { "Could not save pairing." }
     }
 
     fun saveAddress(hostText: String, portText: String) {
-        val host = hostText.trim().removeSurrounding("[", "]")
-        val port = requireNotNull(portText.trim().toIntOrNull()) { "Enter a port number." }
-        require(host.isNotEmpty() && host.none { it.isWhitespace() || it in "/?#@%" }) {
-            "Enter the server’s IP address or hostname."
-        }
-        require(port in 1..65535) { "Enter a port from 1 to 65535." }
-        HttpUrl.Builder().scheme("https").host(host).port(port).build()
-        check(preferences.edit().putString("host", host).putInt("port", port).commit()) {
+        val address = ServerAddress.parse(hostText, portText)
+        check(preferences.edit().putString("host", address.host).putInt("port", address.port).commit()) {
             "Could not save the server address."
         }
     }
 
-    suspend fun run(): SyncResult {
-        val endpoint = connection()
-        require(endpoint.host.isNotBlank()) { "Save your server address first." }
-        val raw = requireNotNull(preferences.getString("pairing", null)) { "Import a pairing file first." }
-        val pairing = Pairing.parse(raw)
-        val client = makeClient(pairing, endpoint.host)
-        val base = HttpUrl.Builder().scheme("https").host(pairing.name).port(endpoint.port).build()
-        fun request(vararg path: String): Request.Builder {
-            val url = base.newBuilder()
-            path.forEach { url.addPathSegment(it) }
-            return Request.Builder().url(url.build()).header("Authorization", "Bearer " + pairing.token)
+    fun clearConnection() {
+        check(preferences.edit().clear().commit()) { "Could not clear the server connection." }
+    }
+
+    suspend fun downloadPlan() {
+        val (address, pairing) = pairedServer()
+        withClient(address, trustFor(pairing.ca)) { client ->
+            refresh(client, address, pairing.token)
         }
-        var uploaded = 0
-        var conflicts = 0
-        try {
+    }
+
+    suspend fun run(): SyncResult {
+        val (address, pairing) = pairedServer()
+        return withClient(address, trustFor(pairing.ca)) { client ->
+            var uploaded = 0
+            var conflicts = 0
             for (session in store.queue()) {
                 val frozen = store.freeze(session.uuid)
-                val upload = request("v1", "sessions", frozen.uuid)
-                    .put(frozen.body.toRequestBody("application/json".toMediaType())).build()
+                val upload = request(address, "v1", "sessions", frozen.uuid)
+                    .header("Authorization", "Bearer " + pairing.token)
+                    .put(frozen.body.toRequestBody(jsonMediaType)).build()
                 val conflict = client.newCall(upload).execute().use { reply ->
                     when (reply.code) {
                         409 -> true
@@ -118,31 +129,46 @@ internal class Sync(private val context: Context, private val store: WorkoutStor
                 store.resolve(frozen.uuid, conflict)
                 if (conflict) conflicts++ else uploaded++
             }
-            val bootstrap = client.newCall(request("v1", "bootstrap").get().build()).execute().use { reply ->
-                if (reply.code != 200) throw IOException("Plan download failed (HTTP ${reply.code}).")
-                checkNotNull(reply.body).limitedText(BOOTSTRAP_LIMIT_BYTES)
-            }
-            store.replaceCache(bootstrap)
-            return SyncResult(uploaded, conflicts)
-        } finally {
-            client.connectionPool.evictAll()
-            client.dispatcher.executorService.shutdown()
+            refresh(client, address, pairing.token)
+            SyncResult(uploaded, conflicts)
         }
     }
 
-    private fun makeClient(pairing: Pairing, host: String): OkHttpClient {
-        val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
-            load(null)
-            setCertificateEntry("setrelay", pairing.ca)
+    private fun pairedServer(): Pair<ServerAddress, Pairing> {
+        val endpoint = connection()
+        require(endpoint.paired) { "Scan a pairing QR code first." }
+        val encoded = requireNotNull(preferences.getString("server_ca", null))
+        val token = requireNotNull(preferences.getString("device_token", null))
+        require(validToken(token)) { "Scan a new pairing QR code." }
+        val ca = readCertificate(Base64.decode(encoded, Base64.NO_WRAP))
+        return ServerAddress(endpoint.host, endpoint.port) to Pairing(ca, token)
+    }
+
+    private suspend fun refresh(client: OkHttpClient, address: ServerAddress, token: String) {
+        val pull = request(address, "v1", "bootstrap").header("Authorization", "Bearer " + token).get().build()
+        val bootstrap = client.newCall(pull).execute().use { reply ->
+            if (reply.code != 200) throw IOException("Plan download failed (HTTP ${reply.code}).")
+            checkNotNull(reply.body).limitedText(BOOTSTRAP_LIMIT_BYTES)
         }
-        val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(store) }
-        val trust = factory.trustManagers.filterIsInstance<X509TrustManager>().single()
+        store.replaceCache(bootstrap)
+        check(preferences.edit().putLong("last_sync", clock.millis()).commit()) {
+            "Could not save the last sync time."
+        }
+    }
+
+    private fun request(address: ServerAddress, vararg path: String): Request.Builder {
+        val url = HttpUrl.Builder().scheme("https").host(SERVER_TLS_NAME).port(address.port)
+        path.forEach { url.addPathSegment(it) }
+        return Request.Builder().url(url.build())
+    }
+
+    private inline fun <T> withClient(address: ServerAddress, trust: X509TrustManager, block: (OkHttpClient) -> T): T {
         val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
-        return OkHttpClient.Builder()
+        val client = OkHttpClient.Builder()
             .sslSocketFactory(tls.socketFactory, trust)
             .dns(object : Dns {
                 override fun lookup(hostname: String): List<InetAddress> =
-                    Dns.SYSTEM.lookup(if (hostname == pairing.name) host else hostname)
+                    Dns.SYSTEM.lookup(if (hostname == SERVER_TLS_NAME) address.host else hostname)
             })
             .proxy(java.net.Proxy.NO_PROXY)
             .followRedirects(false)
@@ -151,6 +177,12 @@ internal class Sync(private val context: Context, private val store: WorkoutStor
             .connectTimeout(6, TimeUnit.SECONDS)
             .callTimeout(20, TimeUnit.SECONDS)
             .build()
+        try {
+            return block(client)
+        } finally {
+            client.connectionPool.evictAll()
+            client.dispatcher.executorService.shutdown()
+        }
     }
 
     private fun ResponseBody.limitedText(max: Long): String {

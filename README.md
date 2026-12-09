@@ -12,11 +12,12 @@ For regular use, run the CLI against your separate workout data directory.
 
 ```sh
 ./bin/setrelay validate --data-dir "$HOME/notes/workoutlog"
-./bin/setrelay pair --data-dir "$HOME/notes/workoutlog" --out "$HOME/setrelay.pairing.json"
-./bin/setrelay serve --data-dir "$HOME/notes/workoutlog" --listen :8443
+./bin/setrelay serve --data-dir "$HOME/notes/workoutlog" --pair
 ```
 
-Transfer the pairing file privately to your phone and import it under **Connection**. It supplies the certificate to trust, the HTTPS name to verify, and the access token that authorizes sync. Enter your Mac’s reachable address and port, tap **Save address**, then tap **Sync**. You can change the address without pairing again as long as it reaches the same server identity. Keep the pairing file private. The server keeps its signing key in the data directory’s local `.setrelay/` folder.
+Open **Connection → Scan QR code** and point the phone at the terminal. The QR expires after five minutes. The app verifies the server, pairs, and downloads the plan and latest results. If SetRelay finds multiple network addresses, pass `--pair-address HOST:PORT` using the address the phone can reach. Restart with `--pair` for another code. For routine use after pairing, start the server with `serve --data-dir DIR`.
+
+Phones upgrading from file-based pairing need to scan once. Existing drafts and pending workouts remain on the phone. Use **Connection → Sync** to upload them when ready. If the same server moves to a new address, update the address under **Connection**.
 
 ## Test on an Android phone
 
@@ -36,12 +37,10 @@ Transfer the pairing file privately to your phone and import it under **Connecti
    ```sh
    TEST_DATA="$(mktemp -d)"
    cp "$HOME/notes/workoutlog/plan.yaml" "$TEST_DATA/"
-   ./bin/setrelay pair --data-dir "$TEST_DATA" --out "$TEST_DATA/test.pairing.json"
-   "$ADB" push "$TEST_DATA/test.pairing.json" /sdcard/Download/
-   ./bin/setrelay serve --data-dir "$TEST_DATA" --listen :8443
+   ./bin/setrelay serve --data-dir "$TEST_DATA" --pair
    ```
 
-4. Put the phone and Mac on the same Wi-Fi. Open **SetRelay → Connection**, import `test.pairing.json` from **Downloads**, then enter your Mac’s Wi-Fi IP address and port `8443`. Tap **Save address** and **Sync**. You should see workouts under **Plan**.
+4. Put the phone and Mac on the same Wi-Fi. Open **SetRelay → Connection → Scan QR code** and scan the QR in the terminal. You should see workouts under **Plan** and a timestamp under **Connection** after the first download.
 
    This temporary server starts with a plan and no workout history. **Latest results** fills in after the first workout syncs. For your full exercise history, run the server against `~/notes/workoutlog` as described above.
 
@@ -56,7 +55,11 @@ Transfer the pairing file privately to your phone and import it under **Connecti
 3. Tap **Review workout**, then **Finish workout**. Under **Workouts**, the session shows as pending until a sync confirms it.
 4. Open **Connection** and tap **Sync** while the Mac is reachable. The server prints the saved YAML path. Correct a synced set in that file while keeping `submission_sha256` intact. The next sync refreshes **Latest results**.
 
-You can choose any workout on any date. The optional `block` records the original training cycle for reference. A dated `set_overrides` rule applies on its own dates. On other days, the workout uses its default set count.
+To remove a workout before its first upload attempt, open it under **Workouts** and tap **Delete workout**. Use **Discard workout** while a workout is still in progress. If an upload was attempted, sync again to confirm what the server saved.
+
+**Connection → Reset app data** clears the cached plan, pairing, and all workouts stored on the phone, including unsynced workouts. Workouts already saved on your Mac stay there. Scan a QR code to pair again.
+
+You can choose any workout on any date. A dated `set_overrides` rule applies on its own dates. On other days, the workout uses its default set count. Older plans can retain their `block` stanza for reference.
 
 ## Convert older CSV workouts
 

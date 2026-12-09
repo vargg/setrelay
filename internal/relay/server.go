@@ -3,8 +3,6 @@ package relay
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -25,26 +23,32 @@ import (
 const uploadLimit = 8 << 20
 
 type api struct {
-	store     Store
-	tokenHash [32]byte
-	logger    *log.Logger
-	mu        sync.Mutex
+	store  Store
+	logger *log.Logger
+	mu     sync.Mutex
 }
 
-func newHandler(store Store, token string, logger *log.Logger) http.Handler {
-	a := &api{store: store, tokenHash: sha256.Sum256([]byte(token)), logger: logger}
+func newHandler(store Store, pairing *enrollment, logger *log.Logger) http.Handler {
+	a := &api{store: store, logger: logger}
+	authorized := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if !ok || !pairing.authorized(token) {
+				w.Header().Set("WWW-Authenticate", "Bearer")
+				writeError(w, http.StatusUnauthorized, "unauthorized", "Pair this device to sync")
+				return
+			}
+			next(w, r)
+		}
+	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/bootstrap", a.bootstrap)
-	mux.HandleFunc("PUT /v1/sessions/{uuid}", a.upload)
+	mux.HandleFunc("GET /v1/bootstrap", authorized(a.bootstrap))
+	mux.HandleFunc("PUT /v1/sessions/{uuid}", authorized(a.upload))
+	mux.HandleFunc("POST /v1/pair/redeem", func(w http.ResponseWriter, r *http.Request) {
+		pairing.redeem(w, r, func(err error) { logger.Printf("save paired device: %v", err) })
+	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		actual := sha256.Sum256([]byte(token))
-		if !ok || subtle.ConstantTimeCompare(a.tokenHash[:], actual[:]) != 1 {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			writeError(w, http.StatusUnauthorized, "unauthorized", "A valid pairing token is required")
-			return
-		}
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -135,7 +139,17 @@ func lockFile(path string) (*os.File, error) {
 	return file, nil
 }
 
-func Serve(ctx context.Context, store Store, address string, logger *log.Logger) error {
+type ServeOptions struct {
+	Listen      string
+	Pair        bool
+	PairAddress string
+	Output      io.Writer
+}
+
+func Serve(ctx context.Context, store Store, options ServeOptions, logger *log.Logger) error {
+	if !options.Pair && options.PairAddress != "" {
+		return fmt.Errorf("--pair-address requires --pair")
+	}
 	lock, err := store.lock()
 	if err != nil {
 		return err
@@ -152,13 +166,31 @@ func Serve(ctx context.Context, store Store, address string, logger *log.Logger)
 	if err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", address)
+	pairing, err := loadEnrollment(store.Dir, time.Now)
 	if err != nil {
 		return err
 	}
+	listener, err := net.Listen("tcp", options.Listen)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	if options.Pair {
+		address, err := advertisedAddress(listener.Addr().(*net.TCPAddr), options.PairAddress)
+		if err != nil {
+			return err
+		}
+		code, expires, err := pairing.createCode(address, cert.Certificate[1])
+		if err != nil {
+			return err
+		}
+		if err := writePairingQR(options.Output, code, expires); err != nil {
+			return err
+		}
+	}
 	logger.Printf("Serving HTTPS on %s", listener.Addr())
 	server := &http.Server{
-		Handler:           newHandler(store, creds.Token, logger),
+		Handler:           newHandler(store, pairing, logger),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       20 * time.Second,
 		WriteTimeout:      30 * time.Second,

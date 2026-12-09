@@ -18,8 +18,8 @@ android {
         applicationId = "dev.setrelay.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0-dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -45,6 +45,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel)
     implementation(libs.androidx.room.runtime)
     implementation(libs.okhttp)
+    implementation(libs.zxing)
     ksp(libs.androidx.room.compiler)
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.runner)

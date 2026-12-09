@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +33,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.format.TextStyle
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 
 internal val BodyPadding = PaddingValues(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 24.dp)
@@ -135,44 +139,54 @@ internal fun ConnectionScreen(
     pendingCount: Int,
     save: (String, String) -> Unit,
     sync: () -> Unit,
-    importPairing: () -> Unit,
+    scan: () -> Unit,
+    reset: () -> Unit,
 ) {
     var host by rememberSaveable(connection.host) { mutableStateOf(connection.host) }
     var port by rememberSaveable(connection.port) { mutableStateOf(connection.port.toString()) }
-    val addressSaved = host.trim().removeSurrounding("[", "]") == connection.host &&
+    val addressSaved = host.trim().removeSurrounding("[", "]").equals(connection.host, ignoreCase = true) &&
         port.trim().toIntOrNull() == connection.port
-    val configured = connection.paired && connection.host.isNotBlank()
+    val pending = if (pendingCount == 0) stringResource(R.string.no_pending_workouts)
+        else pluralStringResource(R.plurals.pending_workouts, pendingCount, pendingCount)
     LazyColumn(contentPadding = BodyPadding, verticalArrangement = ItemSpacing) {
-        item { PageTitle(R.string.connection, stringResource(R.string.connection_instructions)) }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Secondary(if (pendingCount == 0) stringResource(R.string.no_pending_workouts)
-                    else pluralStringResource(R.plurals.pending_workouts, pendingCount, pendingCount))
-                if (configured && !addressSaved) Secondary(stringResource(R.string.save_before_sync))
-                Button(onClick = sync, enabled = configured && addressSaved && !busy) {
-                    Text(stringResource(if (syncing) R.string.syncing else R.string.sync))
+        item { PageTitle(R.string.connection, if (!connection.paired) stringResource(R.string.connection_instructions) else null) }
+        if (!connection.paired) {
+            if (pendingCount > 0) item { Secondary(pending) }
+            item {
+                Button(onClick = scan, enabled = !busy) { Text(stringResource(R.string.scan_qr)) }
+            }
+        } else {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val lastSync = connection.lastSyncMillis?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
+                    Secondary(if (lastSync == null) stringResource(R.string.never_synced)
+                        else stringResource(R.string.last_sync, lastSync))
+                    Secondary(pending)
+                    if (!addressSaved) Secondary(stringResource(R.string.save_before_sync))
+                    Button(onClick = sync, enabled = addressSaved && !busy) {
+                        Text(stringResource(if (syncing) R.string.syncing else R.string.sync))
+                    }
                 }
+            }
+            item {
+                OutlinedTextField(host, { host = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.host)) },
+                    enabled = !busy, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+            }
+            item {
+                OutlinedTextField(port, { port = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.port)) },
+                    enabled = !busy, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            }
+            item {
+                OutlinedButton(onClick = { save(host, port) }, enabled = !addressSaved && !busy) {
+                    Text(stringResource(R.string.save_address))
+                }
+            }
+            item {
+                TextButton(onClick = scan, enabled = !busy) { Text(stringResource(R.string.scan_qr)) }
             }
         }
         item {
-            Card {
-                Column(CardPadding, verticalArrangement = ItemSpacing) {
-                    Text(stringResource(if (connection.paired) R.string.paired else R.string.not_paired),
-                        style = MaterialTheme.typography.titleMedium)
-                    TextButton(onClick = importPairing, enabled = !busy) { Text(stringResource(R.string.import_pairing)) }
-                }
-            }
-        }
-        item {
-            OutlinedTextField(host, { host = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.host)) },
-                enabled = !busy, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-        }
-        item {
-            OutlinedTextField(port, { port = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.port)) },
-                enabled = !busy, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-        }
-        item {
-            OutlinedButton(onClick = { save(host, port) }, enabled = !busy) { Text(stringResource(R.string.save_address)) }
+            ConfirmedDeleteButton(R.string.reset_app, R.string.reset_app_details, busy, reset)
         }
     }
 }
@@ -210,6 +224,7 @@ internal fun ReviewWorkout(
     busy: Boolean,
     back: () -> Unit,
     changeDate: ((LocalDate) -> Unit)? = null,
+    delete: (() -> Unit)? = null,
     finish: () -> Unit,
 ) {
     val recorded = record.exercises.filter { it.sets.isNotEmpty() }
@@ -222,6 +237,7 @@ internal fun ReviewWorkout(
             else WorkoutDateButton(record.date, busy, changeDate)
             if (!draft) Secondary(stringResource(statusLabel(record.session.state)))
             if (record.session.state == CONFLICT) Text(stringResource(R.string.conflict_details))
+            if (record.session.state == FROZEN) Secondary(stringResource(R.string.unconfirmed_upload))
         }
         if (recorded.isEmpty()) item { Secondary(stringResource(R.string.record_first)) }
         items(recorded, key = { it.row.id }) { exercise ->
@@ -243,7 +259,33 @@ internal fun ReviewWorkout(
         if (draft) item {
             Button(onClick = finish, enabled = !busy && recorded.isNotEmpty()) { Text(stringResource(R.string.finish_workout)) }
         }
+        if (delete != null) item {
+            ConfirmedDeleteButton(R.string.delete_workout, R.string.delete_workout_details, busy, delete)
+        }
     }
+}
+
+@Composable
+private fun ConfirmedDeleteButton(@StringRes label: Int, @StringRes details: Int, busy: Boolean, delete: () -> Unit) {
+    var confirming by rememberSaveable { mutableStateOf(false) }
+    val colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+    TextButton(onClick = { confirming = true }, enabled = !busy, colors = colors) {
+        Text(stringResource(label))
+    }
+    if (confirming) AlertDialog(
+        onDismissRequest = { confirming = false },
+        title = { Text(stringResource(label)) },
+        text = { Text(stringResource(details)) },
+        confirmButton = {
+            TextButton(onClick = {
+                confirming = false
+                delete()
+            }, enabled = !busy, colors = colors) {
+                Text(stringResource(label))
+            }
+        },
+        dismissButton = { TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 @Composable

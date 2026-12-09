@@ -80,6 +80,9 @@ internal interface RelayDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putCache(row: CacheRow)
 
+    @Query("DELETE FROM bootstrap WHERE id = 1")
+    suspend fun clearCache()
+
     @Insert
     suspend fun insertSession(row: SessionRow)
 
@@ -124,6 +127,9 @@ internal interface RelayDao {
 
     @Query("DELETE FROM sessions WHERE uuid = :id")
     suspend fun deleteSession(id: String)
+
+    @Query("DELETE FROM sessions")
+    suspend fun deleteSessions()
 }
 
 @Database(

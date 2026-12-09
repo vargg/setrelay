@@ -7,7 +7,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -21,28 +20,11 @@ import (
 
 const tlsName = "setrelay.internal"
 
-type Pairing struct {
+type credentials struct {
 	SchemaVersion int    `json:"schema_version"`
 	TLSName       string `json:"tls_name"`
 	CAPEM         string `json:"ca_pem"`
-	Token         string `json:"token"`
-}
-
-type credentials struct {
-	Pairing
-	KeyPEM string `json:"key_pem"`
-}
-
-func WritePairing(dir, output string) error {
-	creds, err := loadCredentials(dir)
-	if err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(creds.Pairing, "", "  ")
-	if err != nil {
-		return err
-	}
-	return atomicCreate(output, append(data, '\n'), 0600)
+	KeyPEM        string `json:"key_pem"`
 }
 
 func stateDir(dir string) (string, error) {
@@ -94,8 +76,7 @@ func readCredentials(path string) (credentials, error) {
 	if err := json.Unmarshal(data, &creds); err != nil {
 		return credentials{}, err
 	}
-	token, err := base64.RawURLEncoding.DecodeString(creds.Token)
-	if creds.SchemaVersion != SchemaVersion || creds.TLSName != tlsName || err != nil || len(token) != 32 {
+	if creds.SchemaVersion != SchemaVersion || creds.TLSName != tlsName || creds.CAPEM == "" || creds.KeyPEM == "" {
 		return credentials{}, fmt.Errorf("invalid server identity in %s", path)
 	}
 	return creds, nil
@@ -123,18 +104,11 @@ func newCredentials(now time.Time) (credentials, error) {
 	if err != nil {
 		return credentials{}, err
 	}
-	token := make([]byte, 32)
-	if _, err := rand.Read(token); err != nil {
-		return credentials{}, err
-	}
 	return credentials{
-		Pairing: Pairing{
-			SchemaVersion: SchemaVersion,
-			TLSName:       tlsName,
-			CAPEM:         cert,
-			Token:         base64.RawURLEncoding.EncodeToString(token),
-		},
-		KeyPEM: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
+		SchemaVersion: SchemaVersion,
+		TLSName:       tlsName,
+		CAPEM:         cert,
+		KeyPEM:        string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
 	}, nil
 }
 
@@ -174,7 +148,7 @@ func (creds credentials) issueLeaf(now time.Time) (tls.Certificate, error) {
 	if err != nil {
 		return tls.Certificate{}, err
 	}
-	return tls.X509KeyPair([]byte(cert), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	return tls.X509KeyPair([]byte(cert+creds.CAPEM), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 }
 
 func makeCertificate(template, parent *x509.Certificate, public, signer any) (string, error) {

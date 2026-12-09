@@ -1,5 +1,4 @@
 schema_version: 1
-block: {start: 2026-09-28, end: 2026-11-22}
 exercises:
   - {id: row, name: Low Row, load_type: resistance}
   - {id: gravitron, name: Gravitron, load_type: assistance}

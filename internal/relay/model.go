@@ -18,14 +18,8 @@ const SchemaVersion = 1
 
 type Plan struct {
 	SchemaVersion int        `json:"schema_version" yaml:"schema_version"`
-	Block         *Block     `json:"block,omitempty" yaml:"block,omitempty"`
 	Exercises     []Exercise `json:"exercises" yaml:"exercises"`
 	Workouts      []Workout  `json:"workouts" yaml:"workouts"`
-}
-
-type Block struct {
-	Start string `json:"start" yaml:"start"`
-	End   string `json:"end" yaml:"end"`
 }
 
 type Exercise struct {
@@ -141,9 +135,6 @@ func validLoad(loadType, kg string) bool {
 func (p Plan) Validate() error {
 	if p.SchemaVersion != SchemaVersion {
 		return fmt.Errorf("unsupported plan schema version %d", p.SchemaVersion)
-	}
-	if p.Block != nil && (!validDate(p.Block.Start) || !validDate(p.Block.End) || p.Block.Start > p.Block.End) {
-		return fmt.Errorf("invalid training block")
 	}
 	if len(p.Exercises) == 0 || len(p.Workouts) == 0 {
 		return fmt.Errorf("plan requires exercises and workouts")

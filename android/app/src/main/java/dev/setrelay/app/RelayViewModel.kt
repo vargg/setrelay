@@ -1,7 +1,6 @@
 package dev.setrelay.app
 
 import android.app.Application
-import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -48,16 +47,43 @@ internal class RelayViewModel(application: Application) : AndroidViewModel(appli
         )
     }
     fun discard(id: String) = action { store.discard(id) }
+    fun deletePending(id: String) = action {
+        store.deletePending(id)
+        mutable.value = mutable.value.copy(
+            selected = null,
+            message = getApplication<Application>().getString(R.string.workout_deleted),
+        )
+    }
     fun open(id: String) = action { mutable.value = mutable.value.copy(selected = store.find(id)) }
     fun close() { mutable.value = mutable.value.copy(selected = null) }
     fun dismissMessage() { mutable.value = mutable.value.copy(message = null) }
-    fun importPairing(uri: Uri) = action {
-        sync.importPairing(uri)
-        mutable.value = mutable.value.copy(message = "Pairing imported.")
+    fun pair(code: String) = action(syncing = true) {
+        sync.pair(code)
+        val message = try {
+            sync.downloadPlan()
+            getApplication<Application>().getString(R.string.pairing_complete)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            getApplication<Application>().getString(R.string.pairing_refresh_failed)
+        }
+        mutable.value = mutable.value.copy(message = message)
+    }
+    fun cameraPermissionMissing() {
+        mutable.value = mutable.value.copy(message = getApplication<Application>().getString(R.string.camera_permission_needed))
     }
     fun saveAddress(host: String, port: String) = action {
         sync.saveAddress(host, port)
         mutable.value = mutable.value.copy(message = "Server address saved.")
+    }
+
+    fun reset() = action {
+        sync.clearConnection()
+        store.reset()
+        mutable.value = mutable.value.copy(
+            selected = null,
+            message = getApplication<Application>().getString(R.string.app_reset),
+        )
     }
 
     fun sync() = action(syncing = true) {

@@ -20,8 +20,7 @@ var version = "dev"
 const usage = `Usage:
   setrelay version
   setrelay validate --data-dir DIR
-  setrelay pair --data-dir DIR --out FILE
-  setrelay serve --data-dir DIR [--listen ADDRESS]
+  setrelay serve --data-dir DIR [--listen ADDRESS] [--pair [--pair-address HOST:PORT]]
   setrelay import-csv --data-dir DIR
   setrelay export --data-dir DIR
 
@@ -51,7 +50,9 @@ func run(args []string, out, stderr io.Writer) error {
 		}
 		_, err := fmt.Fprintf(out, "setrelay %s\n", version)
 		return err
-	case "validate", "pair", "serve", "import-csv", "export":
+	case "pair":
+		return errors.New("start the server with setrelay serve --pair to display a pairing QR code")
+	case "validate", "serve", "import-csv", "export":
 	default:
 		fmt.Fprintln(stderr, usage)
 		return fmt.Errorf("unknown command %q", args[0])
@@ -59,12 +60,11 @@ func run(args []string, out, stderr io.Writer) error {
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	dir := flags.String("data-dir", "", "existing SetRelay data directory")
-	var output, listen string
-	switch args[0] {
-	case "pair":
-		flags.StringVar(&output, "out", "", "path for the private pairing file")
-	case "serve":
-		flags.StringVar(&listen, "listen", ":8443", "server listen address")
+	server := relay.ServeOptions{Output: out}
+	if args[0] == "serve" {
+		flags.StringVar(&server.Listen, "listen", ":8443", "server listen address")
+		flags.BoolVar(&server.Pair, "pair", false, "show a one-time pairing QR code")
+		flags.StringVar(&server.PairAddress, "pair-address", "", "phone-reachable host and port for the QR code")
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
@@ -92,19 +92,10 @@ func run(args []string, out, stderr io.Writer) error {
 		}
 		_, err = fmt.Fprintf(out, "Validated plan %s and workout history (%d exercises)\n", snapshot.PlanRevision, len(snapshot.Catalog))
 		return err
-	case "pair":
-		if output == "" {
-			return errors.New("specify --out for the pairing file")
-		}
-		if err := relay.WritePairing(root, output); err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(out, "Wrote pairing file %s\n", output)
-		return err
 	case "serve":
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
-		return relay.Serve(ctx, store, listen, log.New(stderr, "setrelay: ", log.LstdFlags))
+		return relay.Serve(ctx, store, server, log.New(stderr, "setrelay: ", log.LstdFlags))
 	case "import-csv":
 		result, err := store.ImportCSV()
 		if err != nil {

@@ -24,13 +24,20 @@
     </plurals>
     <string name="save_before_sync">Save the new address before syncing.</string>
     <string name="workout_saved">Workout saved on this phone. Open Connection to sync it.</string>
-    <string name="connection_instructions">Import the file from setrelay pair, then save the address and port of your Mac.</string>
-    <string name="paired">Pairing file imported</string>
-    <string name="not_paired">Pairing file needed</string>
-    <string name="import_pairing">Import pairing file</string>
+    <string name="connection_instructions">Start the server with --pair, then scan the QR code shown in its terminal.</string>
+    <string name="scan_qr">Scan QR code</string>
+    <string name="scan_prompt">Point your camera at the SetRelay pairing code.</string>
+    <string name="camera_permission_needed">Allow camera access in Settings to scan a pairing code.</string>
+    <string name="pairing_complete">Paired. Plan and latest results downloaded.</string>
+    <string name="pairing_refresh_failed">Paired. Could not download the plan. Tap Sync to retry.</string>
+    <string name="last_sync">Last synced %1$s</string>
+    <string name="never_synced">Waiting for the first sync.</string>
     <string name="host">Server IP or hostname</string>
     <string name="port">Port</string>
     <string name="save_address">Save address</string>
+    <string name="reset_app">Reset app data</string>
+    <string name="reset_app_details">Erase the plan, pairing, and every workout stored on this phone, including unsynced workouts? Workouts already saved on your Mac will stay there.</string>
+    <string name="app_reset">App data cleared. Scan a QR code to pair again.</string>
     <string name="log_workout">Log workout</string>
     <string name="workout_date">Workout date · %1$s</string>
     <string name="sets_per_exercise">Sets per exercise</string>
@@ -87,6 +94,10 @@
     <string name="workout_in_progress">In progress</string>
     <string name="discard_workout">Discard workout</string>
     <string name="discard_details">Discard this workout and all its recorded sets?</string>
+    <string name="delete_workout">Delete workout</string>
+    <string name="delete_workout_details">Permanently delete this workout and all its recorded sets from this phone?</string>
+    <string name="workout_deleted">Workout deleted.</string>
+    <string name="unconfirmed_upload">An upload was attempted. Sync again to check whether the server saved this workout.</string>
     <string name="cancel">Cancel</string>
     <string name="back">Back</string>
     <string name="latest_results">Latest results</string>

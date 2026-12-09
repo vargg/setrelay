@@ -25,6 +25,107 @@ class WorkoutStoreTest {
     private val secondRevision = "b".repeat(64)
 
     @Test
+    fun qrParsesExplicitIpv6PortAndRejectsInvalidCodes() {
+        val valid = "setrelay:" + JSONObject()
+            .put("v", 1)
+            .put("address", "[2001:db8::1]:9443")
+            .put("ca_sha256", "a".repeat(64))
+            .put("invite", "A".repeat(43))
+            .toString()
+        assertEquals(ServerAddress("2001:db8::1", 9443), PairingCode.parse(valid).address)
+        for (invalid in listOf(
+            "https://example.com/",
+            valid.replace("\"v\":1", "\"v\":2"),
+            valid.replace("[2001:db8::1]:9443", "user@192.0.2.1:9443"),
+            valid.replace("a".repeat(64), "g".repeat(64)),
+        )) assertTrue(runCatching { PairingCode.parse(invalid) }.isFailure)
+    }
+
+    @Test
+    fun changingServerCacheKeepsDraftAndFrozenUpload() = runBlocking {
+        Room.inMemoryDatabaseBuilder(context, RelayDatabase::class.java).build().withDatabase { db ->
+            val store = WorkoutStore(db, clock)
+            store.replaceCache(snapshot(firstRevision, "57.5"))
+            store.begin("A")
+            val completed = requireNotNull(store.local().draft)
+            store.record(completed.exercises.single().row.id, null, "8", "57.5")
+            store.finish(completed.session.uuid)
+            val frozen = store.freeze(completed.session.uuid)
+            store.begin("A")
+            val draft = requireNotNull(store.local().draft)
+            store.clearCache()
+            val disconnected = store.local()
+            assertEquals(null, disconnected.snapshot)
+            assertEquals(draft, disconnected.draft)
+            store.replaceCache(snapshot(secondRevision, "60"))
+            assertEquals(secondRevision, store.local().snapshot?.revision)
+            assertEquals(draft.plan.revision, store.local().draft?.plan?.revision)
+            assertEquals(frozen, store.freeze(store.queue().single().uuid))
+        }
+    }
+
+    @Test
+    fun deletingPendingWorkoutRemovesItsSetsAndPreservesAttemptedUploads() = runBlocking {
+        Room.inMemoryDatabaseBuilder(context, RelayDatabase::class.java).build().withDatabase { db ->
+            val store = WorkoutStore(db, clock)
+            store.replaceCache(snapshot(firstRevision, "57.5"))
+            val pending = completeWorkout(store)
+            val frozen = completeWorkout(store)
+            val synced = completeWorkout(store)
+            val conflict = completeWorkout(store)
+            val upload = store.freeze(frozen.session.uuid)
+            store.freeze(synced.session.uuid)
+            store.resolve(synced.session.uuid, conflict = false)
+            store.freeze(conflict.session.uuid)
+            store.resolve(conflict.session.uuid, conflict = true)
+
+            store.deletePending(pending.session.uuid)
+            assertTrue(db.dao().exercises(pending.session.uuid).isEmpty())
+            assertTrue(db.dao().sets(pending.exercises.single().row.id).isEmpty())
+            assertEquals(null, db.dao().session(pending.session.uuid))
+            for (workout in listOf(frozen, synced, conflict)) {
+                assertTrue(runCatching { store.deletePending(workout.session.uuid) }.exceptionOrNull() is IllegalStateException)
+            }
+            assertEquals(setOf(FROZEN, SYNCED, CONFLICT), store.local().history.map { it.state }.toSet())
+            assertEquals(upload, store.freeze(store.queue().single().uuid))
+        }
+    }
+
+    @Test
+    fun resetRemovesPlanDraftAndAllWorkoutHistory() = runBlocking {
+        Room.inMemoryDatabaseBuilder(context, RelayDatabase::class.java).build().withDatabase { db ->
+            val store = WorkoutStore(db, clock)
+            store.replaceCache(snapshot(firstRevision, "57.5"))
+            val synced = completeWorkout(store)
+            store.freeze(synced.session.uuid)
+            store.resolve(synced.session.uuid, conflict = false)
+            val pending = completeWorkout(store)
+            store.begin("A")
+            val draft = requireNotNull(store.local().draft)
+
+            store.reset()
+            store.reset()
+            assertEquals(LocalWorkouts(null, null, emptyList()), store.local())
+            assertTrue(store.queue().isEmpty())
+            for (workout in listOf(draft, pending, synced)) {
+                assertTrue(db.dao().exercises(workout.session.uuid).isEmpty())
+                assertTrue(db.dao().sets(workout.exercises.single().row.id).isEmpty())
+            }
+            store.replaceCache(snapshot(secondRevision, "60"))
+            store.begin("A")
+            assertEquals(secondRevision, store.local().draft?.plan?.revision)
+        }
+    }
+
+    private suspend fun completeWorkout(store: WorkoutStore): LoggedWorkout {
+        store.begin("A")
+        val draft = requireNotNull(store.local().draft)
+        store.record(draft.exercises.single().row.id, null, "8", "57.5")
+        store.finish(draft.session.uuid)
+        return store.find(draft.session.uuid)
+    }
+
+    @Test
     fun planWithoutBlockStillAppliesDatedSetOverrides() = runBlocking {
         Room.inMemoryDatabaseBuilder(context, RelayDatabase::class.java).build().withDatabase { db ->
             val store = WorkoutStore(db, clock)

@@ -48,9 +48,15 @@ func (s Store) LoadPlan() (Plan, error) {
 	if err != nil {
 		return plan, err
 	}
-	if err := decodeYAML(data, &plan); err != nil {
+	// The old block field remains readable in existing YAML files.
+	var source struct {
+		Plan        `yaml:",inline"`
+		LegacyBlock yaml.Node `yaml:"block"`
+	}
+	if err := decodeYAML(data, &source); err != nil {
 		return plan, fmt.Errorf("plan.yaml: %w", err)
 	}
+	plan = source.Plan
 	if err := plan.Validate(); err != nil {
 		return plan, fmt.Errorf("plan.yaml: %w", err)
 	}

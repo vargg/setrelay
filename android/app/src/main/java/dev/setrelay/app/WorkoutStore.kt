@@ -43,6 +43,15 @@ internal class WorkoutStore(private val db: RelayDatabase, private val clock: Cl
         db.withTransaction { dao.putCache(CacheRow(raw = raw)) }
     }
 
+    suspend fun clearCache() {
+        dao.clearCache()
+    }
+
+    suspend fun reset() = db.withTransaction {
+        dao.clearCache()
+        dao.deleteSessions()
+    }
+
     suspend fun begin(workoutId: String, date: LocalDate = LocalDate.now(clock)) = db.withTransaction {
         require(dao.draft() == null) { "Finish or discard the workout in progress first." }
         val cache = checkNotNull(dao.cache()) { "Sync to download your plan first." }
@@ -143,6 +152,11 @@ internal class WorkoutStore(private val db: RelayDatabase, private val clock: Cl
 
     suspend fun discard(id: String) = db.withTransaction {
         check(dao.session(id)?.state == DRAFT)
+        dao.deleteSession(id)
+    }
+
+    suspend fun deletePending(id: String) = db.withTransaction {
+        check(dao.session(id)?.state == PENDING) { "Only workouts that have never attempted to upload can be deleted here." }
         dao.deleteSession(id)
     }
 

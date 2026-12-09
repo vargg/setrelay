@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log"
@@ -72,19 +73,26 @@ func requireBootstrap(t *testing.T, store Store) Bootstrap {
 	return data
 }
 
-func TestPlanBlockIsOptionalMetadata(t *testing.T) {
+func TestLegacyBlockIsIgnored(t *testing.T) {
 	store := fixtureStore(t)
 	path := filepath.Join(store.Dir, "plan.yaml")
 	replaceFile(t, path, "{start: 2026-09-28, end: 2026-10-04, sets: 2}",
 		"{start: 2026-12-01, end: 2026-12-07, sets: 2}")
-	withBlock := requireBootstrap(t, store)
-	if withBlock.Plan.Block == nil {
-		t.Fatal("expected the original block metadata")
-	}
-	replaceFile(t, path, "block: {start: 2026-09-28, end: 2026-11-22}\n", "")
 	withoutBlock := requireBootstrap(t, store)
-	if withoutBlock.Plan.Block != nil || !reflect.DeepEqual(withBlock.Plan.Workouts, withoutBlock.Plan.Workouts) {
+	rawPlan, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(rawPlan, []byte("block: {start: 2026-09-28, end: 2026-11-22}\n")...), 0644); err != nil {
+		t.Fatal(err)
+	}
+	withBlock := requireBootstrap(t, store)
+	if !reflect.DeepEqual(withBlock, withoutBlock) {
 		t.Fatal("removing the block affected the workout schedule")
+	}
+	raw, err := json.Marshal(withBlock.Plan)
+	if err != nil || bytes.Contains(raw, []byte(`"block":`)) {
+		t.Fatalf("legacy block was not omitted: %s (%v)", raw, err)
 	}
 }
 
@@ -136,23 +144,13 @@ func TestHTTPSRetryAfterCorrectionAndPlanChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pairingFile := filepath.Join(t.TempDir(), "device.pairing.json")
-	if err := WritePairing(store.Dir, pairingFile); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(pairingFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var pairing Pairing
-	if err := json.Unmarshal(data, &pairing); err != nil || pairing != creds.Pairing || bytes.Contains(data, []byte("PRIVATE KEY")) {
-		t.Fatalf("invalid pairing file: %v", err)
-	}
+	enrolled := testEnrollment(t, store)
+	pairing := testClient{CA: creds.CAPEM, Name: creds.TLSName, Token: testToken(1)}
 	planPath := filepath.Join(store.Dir, "plan.yaml")
 	replaceFile(t, planPath, "57.5", "60")
 	session := testSession(initial.PlanRevision, "12345678-aaaa-4aaa-aaaa-aaaaaaaaaaaa", "2026-10-01T12:00:00Z")
 	payload := jsonSession(t, session)
-	handler := newHandler(store, pairing.Token, log.New(io.Discard, "", 0))
+	handler := newHandler(store, enrolled, log.New(io.Discard, "", 0))
 	first := tlsTestServer(t, handler, creds, "")
 	second := tlsTestServer(t, handler, creds, "[::1]:0")
 	path := "/v1/sessions/" + session.UUID
@@ -187,7 +185,7 @@ func TestHTTPSRetryAfterCorrectionAndPlanChange(t *testing.T) {
 	if status, _, _ := requestTLS(t, second, pairing, http.MethodGet, "/v1/bootstrap", nil); status != http.StatusUnauthorized {
 		t.Fatalf("invalid token returned %d", status)
 	}
-	pairing.TLSName = "wrong.internal"
+	pairing.Name = "wrong.internal"
 	if _, _, err := requestTLS(t, second, pairing, http.MethodGet, "/v1/bootstrap", nil); err == nil {
 		t.Fatal("wrong TLS identity accepted")
 	}
@@ -198,13 +196,13 @@ func TestConcurrentPUTWritesOneSession(t *testing.T) {
 	session := testSession(requireBootstrap(t, store).PlanRevision, "12345678-aaaa-4aaa-aaaa-aaaaaaaaaaaa", "2026-10-01T12:00:00Z")
 	first := jsonSession(t, session)
 	second := bytes.Replace(first, []byte("14.125"), []byte("13"), 1)
-	handler := newHandler(store, "token", log.New(io.Discard, "", 0))
+	handler := newHandler(store, testEnrollment(t, store), log.New(io.Discard, "", 0))
 	var wg sync.WaitGroup
 	statuses := make(chan int, 3)
 	for _, payload := range [][]byte{first, first, second} {
 		wg.Go(func() {
 			request := httptest.NewRequest(http.MethodPut, "/v1/sessions/"+session.UUID, bytes.NewReader(payload))
-			request.Header.Set("Authorization", "Bearer token")
+			request.Header.Set("Authorization", "Bearer "+testToken(1))
 			request.Header.Set("Content-Type", "application/json")
 			recorder := httptest.NewRecorder()
 			handler.ServeHTTP(recorder, request)
@@ -270,10 +268,31 @@ func tlsTestServer(t *testing.T, handler http.Handler, creds credentials, addres
 	return server
 }
 
-func requestTLS(t *testing.T, server *httptest.Server, pairing Pairing, method, path string, body []byte) (int, []byte, error) {
+type testClient struct {
+	CA    string
+	Name  string
+	Token string
+}
+
+func testToken(value byte) string {
+	return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{value}, 32))
+}
+
+func testEnrollment(t *testing.T, store Store) *enrollment {
+	t.Helper()
+	pairing, err := loadEnrollment(store.Dir, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, _ := credentialHash(testToken(1))
+	pairing.devices[hash] = true
+	return pairing
+}
+
+func requestTLS(t *testing.T, server *httptest.Server, pairing testClient, method, path string, body []byte) (int, []byte, error) {
 	t.Helper()
 	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM([]byte(pairing.CAPEM)) {
+	if !pool.AppendCertsFromPEM([]byte(pairing.CA)) {
 		t.Fatal("could not import CA")
 	}
 	transport := &http.Transport{
@@ -284,7 +303,7 @@ func requestTLS(t *testing.T, server *httptest.Server, pairing Pairing, method, 
 	}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
-	request, err := http.NewRequest(method, "https://"+pairing.TLSName+path, bytes.NewReader(body))
+	request, err := http.NewRequest(method, "https://"+pairing.Name+path, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, err
 	}
