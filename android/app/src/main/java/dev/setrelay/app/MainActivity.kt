@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -111,17 +110,11 @@ private fun RelayScreen(model: RelayViewModel) {
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             Surface(color = MaterialTheme.colorScheme.surface) {
-                Row(
+                Text(
+                    stringResource(R.string.app_name),
                     Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(stringResource(R.string.app_name), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                    Button(
-                        onClick = { if (state.connection.paired && state.connection.host.isNotBlank()) model.sync()
-                            else { model.close(); review = false; showLatest = false; tab = Tab.CONNECTION } },
-                        enabled = !state.busy,
-                    ) { Text(stringResource(if (state.busy) R.string.working else R.string.sync)) }
-                }
+                    style = MaterialTheme.typography.headlineSmall,
+                )
             }
         },
         bottomBar = {
@@ -167,9 +160,15 @@ private fun RelayScreen(model: RelayViewModel) {
                     tab = Tab.HISTORY
                 }
                 showLatest && local?.snapshot != null -> LatestScreen(local.snapshot) { showLatest = false }
-                tab == Tab.CONNECTION -> ConnectionScreen(state.connection, state.busy, model::saveAddress) {
-                    picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
-                }
+                tab == Tab.CONNECTION -> ConnectionScreen(
+                    connection = state.connection,
+                    busy = state.busy,
+                    syncing = state.syncing,
+                    pendingCount = local?.history?.count { it.state == PENDING || it.state == FROZEN } ?: 0,
+                    save = model::saveAddress,
+                    sync = model::sync,
+                    importPairing = { picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+                )
                 local == null -> if (state.busy) CircularProgressIndicator(Modifier.align(Alignment.Center))
                     else Text(stringResource(R.string.storage_unavailable), Modifier.padding(20.dp))
                 tab == Tab.HISTORY -> HistoryScreen(local.history, state.busy, model::open)

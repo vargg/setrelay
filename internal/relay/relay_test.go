@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -69,6 +70,22 @@ func requireBootstrap(t *testing.T, store Store) Bootstrap {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func TestPlanBlockIsOptionalMetadata(t *testing.T) {
+	store := fixtureStore(t)
+	path := filepath.Join(store.Dir, "plan.yaml")
+	replaceFile(t, path, "{start: 2026-09-28, end: 2026-10-04, sets: 2}",
+		"{start: 2026-12-01, end: 2026-12-07, sets: 2}")
+	withBlock := requireBootstrap(t, store)
+	if withBlock.Plan.Block == nil {
+		t.Fatal("expected the original block metadata")
+	}
+	replaceFile(t, path, "block: {start: 2026-09-28, end: 2026-11-22}\n", "")
+	withoutBlock := requireBootstrap(t, store)
+	if withoutBlock.Plan.Block != nil || !reflect.DeepEqual(withBlock.Plan.Workouts, withoutBlock.Plan.Workouts) {
+		t.Fatal("removing the block affected the workout schedule")
+	}
 }
 
 func TestHistoryAndExport(t *testing.T) {

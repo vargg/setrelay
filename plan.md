@@ -10,15 +10,15 @@
 
 ## Main use cases
 
-1. **Prepare at home.** Edit `plan.yaml` in the data repo. Start the CLI, pair the phone once, enter the server IP and port, and tap **Sync** to download the plan and latest result for each exercise.
+1. **Prepare at home.** Edit `plan.yaml` in the data repo. Start the CLI, pair the phone once, enter the server IP and port, and tap **Sync** under **Connection** to download the plan and latest result for each exercise.
 2. **Train offline.** Pick A–D, view targets and warm-up instructions, and record working sets as you go. Save each set immediately and resume after closing the app. Allow skipped exercises, extra sets, and substitutions or additions from the plan and historical exercise catalog.
-3. **Review and sync.** Finish the workout and review the recorded sets. Tap **Sync** when the server is reachable. The phone shows pending and synced workouts it recorded, and the CLI prints the resulting files for Git review. Make corrections after sync in the Mac’s YAML file.
+3. **Review and sync.** Finish the workout and review the recorded sets. Open **Connection** and tap **Sync** when the server is reachable. The phone shows pending and synced workouts it recorded, and the CLI prints the resulting files for Git review. Make corrections after sync in the Mac’s YAML file.
 
 ## Data schemas
 
 | Where | Format | Contents |
 |---|---|---|
-| Mac plan | `plan.yaml` | Schema version, dated training block, stable exercise IDs and exact log names, ordered workout slots, set and rep targets, starting loads, warm-up instructions, superset groups, and set-count overrides. Convert the original A–D block with its inclusive dates of September 28 through November 22, 2026. Outside the block, offer manual selection with default set counts. |
+| Mac plan | `plan.yaml` | Schema version, optional training-block dates for reference, stable exercise IDs and exact log names, ordered workout slots, set and rep targets, starting loads, warm-up instructions, superset groups, and dated set-count overrides. Retain the original A–D cycle dates of September 28 through November 22, 2026 in the converted plan. Workouts are selectable on any date, and each set-count override uses its own date range. |
 | Mac workouts | One YAML file per session under `log/sessions/YYYY/MM/` | Schema version, full session UUID, local workout date, completion timestamp, plan revision, workout ID, original submission digest, and ordered exercise entries. Each entry records the actual exercise, the planned exercise and slot when applicable, and its working sets. The filename includes the date, workout ID, and a UUID suffix. |
 | Android | Private SQLite database managed by Room | Cached plan and exercise catalog, latest result per exercise, workouts recorded on the phone, and upload state. Store session, exercise, and set rows so a set can be saved independently. [Android Room documentation](https://developer.android.com/training/data-storage/room) |
 | Transfer | Versioned JSON over HTTPS | Download the plan and latest results. Upload one completed workout per request. |

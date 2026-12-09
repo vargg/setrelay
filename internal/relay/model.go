@@ -18,7 +18,7 @@ const SchemaVersion = 1
 
 type Plan struct {
 	SchemaVersion int        `json:"schema_version" yaml:"schema_version"`
-	Block         Block      `json:"block" yaml:"block"`
+	Block         *Block     `json:"block,omitempty" yaml:"block,omitempty"`
 	Exercises     []Exercise `json:"exercises" yaml:"exercises"`
 	Workouts      []Workout  `json:"workouts" yaml:"workouts"`
 }
@@ -142,7 +142,7 @@ func (p Plan) Validate() error {
 	if p.SchemaVersion != SchemaVersion {
 		return fmt.Errorf("unsupported plan schema version %d", p.SchemaVersion)
 	}
-	if !validDate(p.Block.Start) || !validDate(p.Block.End) || p.Block.Start > p.Block.End {
+	if p.Block != nil && (!validDate(p.Block.Start) || !validDate(p.Block.End) || p.Block.Start > p.Block.End) {
 		return fmt.Errorf("invalid training block")
 	}
 	if len(p.Exercises) == 0 || len(p.Workouts) == 0 {
@@ -171,7 +171,7 @@ func (p Plan) Validate() error {
 		}
 		for i, override := range workout.SetOverrides {
 			if !validDate(override.Start) || !validDate(override.End) || override.Start > override.End ||
-				override.Start < p.Block.Start || override.End > p.Block.End || override.Sets < 1 || override.Sets > 100 {
+				override.Sets < 1 || override.Sets > 100 {
 				return fmt.Errorf("invalid set override in workout %s", workout.ID)
 			}
 			for _, previous := range workout.SetOverrides[:i] {

@@ -16,7 +16,7 @@ For regular use, run the CLI against your separate workout data directory.
 ./bin/setrelay serve --data-dir "$HOME/notes/workoutlog" --listen :8443
 ```
 
-Transfer the pairing file privately to your phone and import it under **Connection**. Enter your Mac’s reachable address and port, tap **Save address**, then tap **Sync**. The server address is editable without pairing again. Keep the pairing file private. The server stores its credentials under the data directory’s local `.setrelay/` folder.
+Transfer the pairing file privately to your phone and import it under **Connection**. It supplies the certificate to trust, the HTTPS name to verify, and the access token that authorizes sync. Enter your Mac’s reachable address and port, tap **Save address**, then tap **Sync**. You can change the address without pairing again as long as it reaches the same server identity. Keep the pairing file private. The server keeps its signing key in the data directory’s local `.setrelay/` folder.
 
 ## Test on an Android phone
 
@@ -47,16 +47,16 @@ Transfer the pairing file privately to your phone and import it under **Connecti
 
 5. Turn on airplane mode and verify Wi-Fi is off. Start a workout and save one set. Open **Settings → Apps → SetRelay → Force stop**, then reopen SetRelay and check that the set is still there. Tap **Review workout** and **Finish workout**. The workout should show **Pending sync**.
 
-6. Turn airplane mode off and reconnect to Wi-Fi. Tap **Sync** twice. The phone should show **Synced**, and the server should print one new YAML path under the temporary data directory. Edit the set’s reps in that YAML, sync again, and check the corrected value under **Plan → Latest results**.
+6. Turn airplane mode off and reconnect to Wi-Fi. Open **Connection** and tap **Sync** twice. The phone should show **Synced** under **Workouts**, and the server should print one new YAML path under the temporary data directory. Edit the set’s reps in that YAML, sync again, and check the corrected value under **Plan → Latest results**.
 
 ## Log and sync
 
 1. Choose a workout under **Plan**. Use **Workout date** to log a previous day. You can change it before the first upload. In the workout, tap the sets-per-exercise button to change the plan’s set target for this workout. Open **Warm-up and instructions** for the session guidance.
 2. Enter reps and save each working set. The first set uses the latest downloaded load when available. An exercise can be swapped or skipped before it has recorded sets.
 3. Tap **Review workout**, then **Finish workout**. Under **Workouts**, the session shows as pending until a sync confirms it.
-4. Tap **Sync** while the Mac is reachable. The server prints the saved YAML path. Correct a synced set in that file while keeping `submission_sha256` intact. The next sync refreshes **Latest results**.
+4. Open **Connection** and tap **Sync** while the Mac is reachable. The server prints the saved YAML path. Correct a synced set in that file while keeping `submission_sha256` intact. The next sync refreshes **Latest results**.
 
-The initial A–D block uses the original September 28 through November 22, 2026 dates. Choose a workout manually outside the block to use its default set count.
+You can choose any workout on any date. The optional `block` records the original training cycle for reference. A dated `set_overrides` rule applies on its own dates. On other days, the workout uses its default set count.
 
 ## Convert older CSV workouts
 

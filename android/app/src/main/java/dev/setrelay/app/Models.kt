@@ -69,8 +69,6 @@ internal data class Workout(
 internal data class PreviousResult(val date: LocalDate, val sets: List<WorkingSet>)
 internal data class Snapshot(
     val revision: String,
-    val start: LocalDate,
-    val end: LocalDate,
     val workouts: List<Workout>,
     val catalog: List<Exercise>,
     val latest: Map<String, PreviousResult>,
@@ -83,11 +81,6 @@ internal data class Snapshot(
             require(digest.matches(revision))
             val plan = root.getJSONObject("plan")
             require(plan.getInt("schema_version") == SCHEMA_VERSION)
-            val block = plan.getJSONObject("block")
-            val start = LocalDate.parse(block.getString("start"))
-            val end = LocalDate.parse(block.getString("end"))
-            require(start <= end)
-
             val catalog = root.getJSONArray("catalog").objects(::readExercise)
             val byId = catalog.associateBy { it.id }
             require(catalog.size == byId.size && catalog.distinctBy { it.name }.size == catalog.size)
@@ -95,7 +88,7 @@ internal data class Snapshot(
             require(planned.isNotEmpty() && planned.distinctBy { it.id }.size == planned.size)
             require(planned.all { byId[it.id] == it })
             val plannedById = planned.associateBy { it.id }
-            val workouts = plan.getJSONArray("workouts").objects { readWorkout(it, plannedById, start, end) }
+            val workouts = plan.getJSONArray("workouts").objects { readWorkout(it, plannedById) }
             require(workouts.isNotEmpty() && workouts.distinctBy { it.id }.size == workouts.size)
             val results = root.getJSONArray("latest").objects {
                 val id = it.getString("exercise_id")
@@ -109,14 +102,12 @@ internal data class Snapshot(
             }
             val latest = results.toMap()
             require(latest.size == results.size)
-            return Snapshot(revision, start, end, workouts, catalog, latest)
+            return Snapshot(revision, workouts, catalog, latest)
         }
 
         private fun readWorkout(
             value: JSONObject,
             exercises: Map<String, Exercise>,
-            blockStart: LocalDate,
-            blockEnd: LocalDate,
         ): Workout {
             val id = value.getString("id")
             val name = value.getString("name")
@@ -128,7 +119,7 @@ internal data class Snapshot(
                 val start = LocalDate.parse(it.getString("start"))
                 val end = LocalDate.parse(it.getString("end"))
                 val sets = it.getInt("sets")
-                require(start in blockStart..blockEnd && end in start..blockEnd && sets in WORKOUT_SET_TARGETS)
+                require(start <= end && sets in WORKOUT_SET_TARGETS)
                 SetOverride(start, end, sets)
             }.sortedBy { it.start }
             require(overrides.zipWithNext().all { (a, b) -> a.end < b.start })

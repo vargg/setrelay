@@ -17,6 +17,7 @@ internal data class RelayState(
     val connection: Connection = Connection(),
     val selected: LoggedWorkout? = null,
     val busy: Boolean = false,
+    val syncing: Boolean = false,
     val message: String? = null,
 )
 
@@ -41,7 +42,10 @@ internal class RelayViewModel(application: Application) : AndroidViewModel(appli
     }
     fun finish(id: String) = action {
         store.finish(id)
-        mutable.value = mutable.value.copy(selected = store.find(id), message = "Workout saved on this phone.")
+        mutable.value = mutable.value.copy(
+            selected = store.find(id),
+            message = getApplication<Application>().getString(R.string.workout_saved),
+        )
     }
     fun discard(id: String) = action { store.discard(id) }
     fun open(id: String) = action { mutable.value = mutable.value.copy(selected = store.find(id)) }
@@ -56,7 +60,7 @@ internal class RelayViewModel(application: Application) : AndroidViewModel(appli
         mutable.value = mutable.value.copy(message = "Server address saved.")
     }
 
-    fun sync() = action {
+    fun sync() = action(syncing = true) {
         val result = sync.run()
         val message = when {
             result.conflicts > 0 -> "Plan refreshed. ${result.conflicts} workout conflict(s) need review."
@@ -66,9 +70,9 @@ internal class RelayViewModel(application: Application) : AndroidViewModel(appli
         mutable.value = mutable.value.copy(message = message)
     }
 
-    private fun action(block: suspend () -> Unit) {
+    private fun action(syncing: Boolean = false, block: suspend () -> Unit) {
         if (mutable.value.busy) return
-        mutable.value = mutable.value.copy(busy = true, message = null)
+        mutable.value = mutable.value.copy(busy = true, syncing = syncing, message = null)
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { block() }
@@ -89,6 +93,7 @@ internal class RelayViewModel(application: Application) : AndroidViewModel(appli
                     },
                     message = mutable.value.message ?: local.exceptionOrNull()?.message,
                     busy = false,
+                    syncing = false,
                 )
             }
         }

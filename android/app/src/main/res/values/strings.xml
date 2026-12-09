@@ -5,9 +5,7 @@
     <string name="workouts">Workouts</string>
     <string name="connection">Connection</string>
     <string name="training_plan">Training plan</string>
-    <string name="no_plan">Pair with your Mac and tap Sync to download your plan.</string>
-    <string name="active_block">%1$s to %2$s</string>
-    <string name="manual_block">The block ran %1$s to %2$s. Pick any workout with its default set counts.</string>
+    <string name="no_plan">Open Connection to pair with your Mac and download your plan.</string>
     <plurals name="exercise_count">
         <item quantity="one">%1$d exercise</item>
         <item quantity="other">%1$d exercises</item>
@@ -18,7 +16,14 @@
     </plurals>
     <string name="optional_label">Optional</string>
     <string name="sync">Sync</string>
-    <string name="working">Working…</string>
+    <string name="syncing">Syncing…</string>
+    <string name="no_pending_workouts">No workouts waiting to upload.</string>
+    <plurals name="pending_workouts">
+        <item quantity="one">%1$d workout waiting to upload</item>
+        <item quantity="other">%1$d workouts waiting to upload</item>
+    </plurals>
+    <string name="save_before_sync">Save the new address before syncing.</string>
+    <string name="workout_saved">Workout saved on this phone. Open Connection to sync it.</string>
     <string name="connection_instructions">Import the file from setrelay pair, then save the address and port of your Mac.</string>
     <string name="paired">Pairing file imported</string>
     <string name="not_paired">Pairing file needed</string>
@@ -86,7 +91,7 @@
     <string name="back">Back</string>
     <string name="latest_results">Latest results</string>
     <string name="latest_results_description">The most recent recorded sets for each exercise on your Mac.</string>
-    <string name="no_synced_results">No results have been downloaded yet. Tap Sync to refresh, or finish and sync a workout.</string>
+    <string name="no_synced_results">No results have been downloaded yet. Open Connection and tap Sync to refresh.</string>
     <string name="no_results">No matching results.</string>
     <string name="storage_unavailable">Workout storage is unavailable.</string>
 </resources>

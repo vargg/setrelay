@@ -25,6 +25,21 @@ class WorkoutStoreTest {
     private val secondRevision = "b".repeat(64)
 
     @Test
+    fun planWithoutBlockStillAppliesDatedSetOverrides() = runBlocking {
+        Room.inMemoryDatabaseBuilder(context, RelayDatabase::class.java).build().withDatabase { db ->
+            val store = WorkoutStore(db, clock)
+            val raw = JSONObject(snapshot(firstRevision, "57.5"))
+            raw.getJSONObject("plan").remove("block")
+            store.replaceCache(raw.toString())
+            store.begin("A", LocalDate.parse("2026-10-01"))
+            val draft = requireNotNull(store.local().draft)
+            assertEquals(2, draft.targetSets)
+            store.changeDate(draft.session.uuid, LocalDate.parse("2026-12-09"))
+            assertEquals(3, store.find(draft.session.uuid).targetSets)
+        }
+    }
+
+    @Test
     fun dateAndSetTargetSurviveUpgradeAndDraftReopen() = runBlocking {
         val name = "test-${UUID.randomUUID()}.db"
         val id = UUID.randomUUID().toString()

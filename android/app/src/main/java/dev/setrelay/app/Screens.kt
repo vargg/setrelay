@@ -14,6 +14,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,12 +62,7 @@ internal fun PlanScreen(
     val date = dateOverride?.let(LocalDate::parse) ?: LocalDate.now()
     LazyColumn(contentPadding = BodyPadding, verticalArrangement = ItemSpacing) {
         item {
-            val subtitle = when {
-                snapshot == null -> stringResource(R.string.no_plan)
-                date in snapshot.start..snapshot.end -> stringResource(R.string.active_block, snapshot.start.toString(), snapshot.end.toString())
-                else -> stringResource(R.string.manual_block, snapshot.start.toString(), snapshot.end.toString())
-            }
-            PageTitle(R.string.training_plan, subtitle)
+            PageTitle(R.string.training_plan, if (snapshot == null) stringResource(R.string.no_plan) else null)
         }
         if (snapshot != null) {
             item {
@@ -75,10 +71,10 @@ internal fun PlanScreen(
                     TextButton(onClick = showLatest) { Text(stringResource(R.string.latest_results)) }
                 }
             }
+            val weekday = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
             items(snapshot.workouts, key = { it.id }) { workout ->
-                val weekday = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
                 val performed = history.any { it.date == date.toString() && it.workoutId == workout.id }
-                val scheduled = date in snapshot.start..snapshot.end && workout.weekday == weekday && !performed
+                val scheduled = workout.weekday == weekday && !performed
                 Card(
                     onClick = { begin(workout, date) },
                     enabled = !busy,
@@ -135,13 +131,29 @@ internal fun LatestScreen(snapshot: Snapshot, back: () -> Unit) {
 internal fun ConnectionScreen(
     connection: Connection,
     busy: Boolean,
+    syncing: Boolean,
+    pendingCount: Int,
     save: (String, String) -> Unit,
+    sync: () -> Unit,
     importPairing: () -> Unit,
 ) {
     var host by rememberSaveable(connection.host) { mutableStateOf(connection.host) }
     var port by rememberSaveable(connection.port) { mutableStateOf(connection.port.toString()) }
+    val addressSaved = host.trim().removeSurrounding("[", "]") == connection.host &&
+        port.trim().toIntOrNull() == connection.port
+    val configured = connection.paired && connection.host.isNotBlank()
     LazyColumn(contentPadding = BodyPadding, verticalArrangement = ItemSpacing) {
         item { PageTitle(R.string.connection, stringResource(R.string.connection_instructions)) }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Secondary(if (pendingCount == 0) stringResource(R.string.no_pending_workouts)
+                    else pluralStringResource(R.plurals.pending_workouts, pendingCount, pendingCount))
+                if (configured && !addressSaved) Secondary(stringResource(R.string.save_before_sync))
+                Button(onClick = sync, enabled = configured && addressSaved && !busy) {
+                    Text(stringResource(if (syncing) R.string.syncing else R.string.sync))
+                }
+            }
+        }
         item {
             Card {
                 Column(CardPadding, verticalArrangement = ItemSpacing) {
@@ -160,7 +172,7 @@ internal fun ConnectionScreen(
                 enabled = !busy, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
         }
         item {
-            Button(onClick = { save(host, port) }, enabled = !busy) { Text(stringResource(R.string.save_address)) }
+            OutlinedButton(onClick = { save(host, port) }, enabled = !busy) { Text(stringResource(R.string.save_address)) }
         }
     }
 }
