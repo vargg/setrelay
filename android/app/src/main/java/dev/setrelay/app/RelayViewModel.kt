@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 
 internal data class RelayState(
     val local: LocalWorkouts? = null,
@@ -29,7 +30,9 @@ internal class RelayViewModel(application: Application) : AndroidViewModel(appli
         action {}
     }
 
-    fun begin(workout: Workout) = action { store.begin(workout.id) }
+    fun begin(workout: Workout, date: LocalDate) = action { store.begin(workout.id, date) }
+    fun changeDate(id: String, date: LocalDate) = action { store.changeDate(id, date) }
+    fun changeTarget(id: String, target: Int?) = action { store.changeTarget(id, target) }
     fun record(id: Long, position: Int?, reps: String, kg: String) = action { store.record(id, position, reps, kg) }
     fun removeSet(id: Long, position: Int) = action { store.removeSet(id, position) }
     fun skip(id: Long, skipped: Boolean) = action { store.skip(id, skipped) }

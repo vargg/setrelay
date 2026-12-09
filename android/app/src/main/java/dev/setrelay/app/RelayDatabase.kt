@@ -1,6 +1,7 @@
 package dev.setrelay.app
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -26,6 +27,7 @@ internal data class SessionRow(
     val state: String = DRAFT,
     val completedAt: String? = null,
     val payload: String? = null,
+    val setTarget: Int? = null,
 )
 
 @Entity(
@@ -124,7 +126,11 @@ internal interface RelayDao {
     suspend fun deleteSession(id: String)
 }
 
-@Database(entities = [CacheRow::class, SessionRow::class, ExerciseRow::class, SetRow::class], version = 1)
+@Database(
+    entities = [CacheRow::class, SessionRow::class, ExerciseRow::class, SetRow::class],
+    version = 2,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
+)
 internal abstract class RelayDatabase : RoomDatabase() {
     abstract fun dao(): RelayDao
 

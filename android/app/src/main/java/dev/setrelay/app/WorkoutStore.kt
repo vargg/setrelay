@@ -16,6 +16,7 @@ internal data class LoggedWorkout(
     val exercises: List<LoggedExercise>,
 ) {
     val date: LocalDate get() = LocalDate.parse(session.date)
+    val targetSets: Int get() = session.setTarget ?: workout.targetSets(date)
 }
 
 internal data class LocalWorkouts(
@@ -42,17 +43,32 @@ internal class WorkoutStore(private val db: RelayDatabase, private val clock: Cl
         db.withTransaction { dao.putCache(CacheRow(raw = raw)) }
     }
 
-    suspend fun begin(workoutId: String) = db.withTransaction {
+    suspend fun begin(workoutId: String, date: LocalDate = LocalDate.now(clock)) = db.withTransaction {
         require(dao.draft() == null) { "Finish or discard the workout in progress first." }
         val cache = checkNotNull(dao.cache()) { "Sync to download your plan first." }
         val workout = Snapshot.read(cache.raw).workouts.first { it.id == workoutId }
         val uuid = UUID.randomUUID().toString()
-        dao.insertSession(SessionRow(uuid, LocalDate.now(clock).toString(), workout.id, cache.raw))
+        dao.insertSession(SessionRow(uuid, date.toString(), workout.id, cache.raw))
         dao.insertExercises(workout.slots.mapIndexed { position, slot ->
             ExerciseRow(sessionId = uuid, position = position, exerciseId = slot.exercise.id,
                 name = slot.exercise.name, loadType = slot.exercise.loadType,
                 plannedExerciseId = slot.exercise.id, plannedSlot = position)
         })
+    }
+
+    suspend fun changeDate(id: String, date: LocalDate) = db.withTransaction {
+        val session = checkNotNull(dao.session(id))
+        check(session.state == DRAFT || session.state == PENDING) {
+            "This workout's date can only be changed before its first upload."
+        }
+        dao.updateSession(session.copy(date = date.toString()))
+    }
+
+    suspend fun changeTarget(id: String, target: Int?) = db.withTransaction {
+        require(target == null || target in WORKOUT_SET_TARGETS)
+        val session = checkNotNull(dao.session(id))
+        check(session.state == DRAFT)
+        dao.updateSession(session.copy(setTarget = target))
     }
 
     suspend fun find(id: String): LoggedWorkout = db.withTransaction {

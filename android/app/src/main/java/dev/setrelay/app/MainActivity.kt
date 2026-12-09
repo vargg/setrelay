@@ -152,8 +152,16 @@ private fun RelayScreen(model: RelayViewModel) {
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
-                selected != null -> ReviewWorkout(selected, false, state.busy, model::close) {}
-                review && draft != null -> ReviewWorkout(draft, true, state.busy, { review = false }) {
+                selected != null -> ReviewWorkout(
+                    selected, false, state.busy, model::close,
+                    changeDate = if (selected.session.state == PENDING) {
+                        { date -> model.changeDate(selected.session.uuid, date) }
+                    } else null,
+                ) {}
+                review && draft != null -> ReviewWorkout(
+                    draft, true, state.busy, { review = false },
+                    changeDate = { model.changeDate(draft.session.uuid, it) },
+                ) {
                     model.finish(draft.session.uuid)
                     review = false
                     tab = Tab.HISTORY

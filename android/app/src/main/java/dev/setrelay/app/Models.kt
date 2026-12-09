@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.time.LocalDate
 
 internal const val SCHEMA_VERSION = 1
+internal val WORKOUT_SET_TARGETS = 1..100
 internal const val BODYWEIGHT = "bodyweight"
 internal const val RESISTANCE = "resistance"
 internal const val ASSISTANCE = "assistance"
@@ -121,13 +122,13 @@ internal data class Snapshot(
             val name = value.getString("name")
             val weekday = value.getString("weekday")
             val defaults = value.getInt("default_sets")
-            require(identifier.matches(id) && name.isNotBlank() && defaults in 1..100)
+            require(identifier.matches(id) && name.isNotBlank() && defaults in WORKOUT_SET_TARGETS)
             require(weekday in listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"))
             val overrides = value.getJSONArray("set_overrides").objects {
                 val start = LocalDate.parse(it.getString("start"))
                 val end = LocalDate.parse(it.getString("end"))
                 val sets = it.getInt("sets")
-                require(start in blockStart..blockEnd && end in start..blockEnd && sets in 1..100)
+                require(start in blockStart..blockEnd && end in start..blockEnd && sets in WORKOUT_SET_TARGETS)
                 SetOverride(start, end, sets)
             }.sortedBy { it.start }
             require(overrides.zipWithNext().all { (a, b) -> a.end < b.start })

@@ -39,7 +39,7 @@ internal fun LogWorkout(
     model: RelayViewModel,
     review: () -> Unit,
 ) {
-    val target = draft.workout.targetSets(draft.date)
+    val target = draft.targetSets
     var expanded by rememberSaveable(draft.session.uuid) { mutableStateOf<Long?>(null) }
     var collapsed by rememberSaveable(draft.session.uuid) { mutableStateOf(false) }
     var choosing by rememberSaveable { mutableStateOf(false) }
@@ -70,7 +70,9 @@ internal fun LogWorkout(
     )
     LazyColumn(contentPadding = BodyPadding, verticalArrangement = ItemSpacing) {
         item {
-            PageTitle(R.string.log_workout, "${draft.workout.id}  ·  ${draft.workout.name}  ·  ${draft.date}")
+            PageTitle(R.string.log_workout, "${draft.workout.id}  ·  ${draft.workout.name}")
+            WorkoutDateButton(draft.date, busy) { model.changeDate(draft.session.uuid, it) }
+            SetTargetButton(target, draft.workout.targetSets(draft.date), busy) { model.changeTarget(draft.session.uuid, it) }
             TextButton(onClick = { showWarmup = !showWarmup }) {
                 Text(stringResource(if (showWarmup) R.string.hide_instructions else R.string.instructions))
             }
@@ -141,7 +143,6 @@ private fun ExerciseCard(
             Text(
                 when {
                     row.skipped -> stringResource(R.string.skipped)
-                    slot == null -> pluralStringResource(R.plurals.set_count, count, count)
                     else -> pluralStringResource(R.plurals.set_progress, target, count, target)
                 },
                 style = MaterialTheme.typography.labelMedium,
@@ -183,7 +184,7 @@ private fun ExerciseCard(
                         enabled = !busy && valid,
                     ) {
                         Text(stringResource(if (editing != null) R.string.save_set
-                            else if (slot != null && count >= target) R.string.add_extra_set else R.string.log_set))
+                            else if (count >= target) R.string.add_extra_set else R.string.log_set))
                     }
                     if (editing != null) {
                         TextButton(onClick = { confirmRemoval = true }, enabled = !busy) { Text(stringResource(R.string.remove_set)) }

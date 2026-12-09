@@ -1,5 +1,6 @@
 package dev.setrelay.app
 
+import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -22,6 +23,77 @@ class WorkoutStoreTest {
     private val clock = Clock.fixed(Instant.parse("2026-09-28T12:00:00Z"), ZoneOffset.UTC)
     private val firstRevision = "a".repeat(64)
     private val secondRevision = "b".repeat(64)
+
+    @Test
+    fun dateAndSetTargetSurviveUpgradeAndDraftReopen() = runBlocking {
+        val name = "test-${UUID.randomUUID()}.db"
+        val id = UUID.randomUUID().toString()
+        val plannedDate = LocalDate.parse("2026-09-28")
+        val actualDate = LocalDate.parse("2026-09-27")
+        fun open() = Room.databaseBuilder(context, RelayDatabase::class.java, name).build()
+        try {
+            val file = context.getDatabasePath(name)
+            file.parentFile?.mkdirs()
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                installVersionOneSchema(db)
+                db.execSQL(
+                    "INSERT INTO sessions(uuid, date, workoutId, snapshot, state) VALUES (?, ?, ?, ?, ?)",
+                    arrayOf(id, plannedDate.toString(), "A", snapshot(firstRevision, "57.5"), DRAFT),
+                )
+                db.execSQL(
+                    """INSERT INTO exercise_entries(id, sessionId, position, exerciseId, name, loadType,
+                       plannedExerciseId, plannedSlot, skipped) VALUES (1, ?, 0, 'row', 'Low Row', 'resistance', 'row', 0, 0)""",
+                    arrayOf(id),
+                )
+                db.execSQL("INSERT INTO working_sets(exerciseId, position, reps, loadType, kg) VALUES (1, 0, 8, 'resistance', '57.5')")
+            }
+            open().withDatabase { db ->
+                val store = WorkoutStore(db, clock)
+                val original = requireNotNull(store.local().draft)
+                assertEquals(id, original.session.uuid)
+                assertEquals(2, original.targetSets)
+                store.changeDate(id, actualDate)
+                assertEquals(3, store.find(id).targetSets)
+                store.changeTarget(id, 4)
+            }
+            open().withDatabase { db ->
+                val store = WorkoutStore(db, clock)
+                val draft = requireNotNull(store.local().draft)
+                assertEquals(actualDate, draft.date)
+                assertEquals(4, draft.targetSets)
+                assertEquals("57.5", draft.exercises.single().sets.single().kg)
+                store.changeTarget(id, null)
+                assertEquals(3, store.find(id).targetSets)
+                store.finish(id)
+                store.changeDate(id, plannedDate)
+                val upload = store.freeze(id)
+                assertEquals(plannedDate.toString(), JSONObject(upload.body).getString("date"))
+                assertTrue(runCatching { store.changeDate(id, actualDate) }.isFailure)
+                assertEquals(upload, store.freeze(id))
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    private fun installVersionOneSchema(db: SQLiteDatabase) {
+        val raw = InstrumentationRegistry.getInstrumentation().context.assets
+            .open("dev.setrelay.app.RelayDatabase/1.json").bufferedReader().use { it.readText() }
+        val schema = JSONObject(raw).getJSONObject("database")
+        val entities = schema.getJSONArray("entities")
+        for (i in 0 until entities.length()) {
+            val entity = entities.getJSONObject(i)
+            val name = entity.getString("tableName")
+            db.execSQL(entity.getString("createSql").replace("\${TABLE_NAME}", name))
+            val indices = entity.optJSONArray("indices") ?: continue
+            for (j in 0 until indices.length()) {
+                db.execSQL(indices.getJSONObject(j).getString("createSql").replace("\${TABLE_NAME}", name))
+            }
+        }
+        val setup = schema.getJSONArray("setupQueries")
+        for (i in 0 until setup.length()) db.execSQL(setup.getString(i))
+        db.version = schema.getInt("version")
+    }
 
     @Test
     fun draftSurvivesDatabaseReopenAndKeepsItsPlan() = runBlocking {

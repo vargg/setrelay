@@ -54,26 +54,33 @@ internal fun PlanScreen(
     snapshot: Snapshot?,
     history: List<SessionRow>,
     busy: Boolean,
-    begin: (Workout) -> Unit,
+    begin: (Workout, LocalDate) -> Unit,
     showLatest: () -> Unit,
 ) {
-    val today = LocalDate.now()
+    var dateOverride by rememberSaveable { mutableStateOf<String?>(null) }
+    val date = dateOverride?.let(LocalDate::parse) ?: LocalDate.now()
     LazyColumn(contentPadding = BodyPadding, verticalArrangement = ItemSpacing) {
         item {
             val subtitle = when {
                 snapshot == null -> stringResource(R.string.no_plan)
-                today in snapshot.start..snapshot.end -> stringResource(R.string.active_block, snapshot.start.toString(), snapshot.end.toString())
+                date in snapshot.start..snapshot.end -> stringResource(R.string.active_block, snapshot.start.toString(), snapshot.end.toString())
                 else -> stringResource(R.string.manual_block, snapshot.start.toString(), snapshot.end.toString())
             }
             PageTitle(R.string.training_plan, subtitle)
         }
         if (snapshot != null) {
+            item {
+                Column {
+                    WorkoutDateButton(date, busy) { dateOverride = it.toString() }
+                    TextButton(onClick = showLatest) { Text(stringResource(R.string.latest_results)) }
+                }
+            }
             items(snapshot.workouts, key = { it.id }) { workout ->
-                val todayWeek = today.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
-                val performed = history.any { it.date == today.toString() && it.workoutId == workout.id }
-                val scheduled = today in snapshot.start..snapshot.end && workout.weekday == todayWeek && !performed
+                val weekday = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+                val performed = history.any { it.date == date.toString() && it.workoutId == workout.id }
+                val scheduled = date in snapshot.start..snapshot.end && workout.weekday == weekday && !performed
                 Card(
-                    onClick = { begin(workout) },
+                    onClick = { begin(workout, date) },
                     enabled = !busy,
                     colors = if (scheduled) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
                         else CardDefaults.cardColors(),
@@ -81,7 +88,7 @@ internal fun PlanScreen(
                     Column(CardPadding, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("${workout.id}  ·  ${workout.name}", style = MaterialTheme.typography.titleLarge)
                         val exercises = pluralStringResource(R.plurals.exercise_count, workout.slots.size, workout.slots.size)
-                        val target = workout.targetSets(today)
+                        val target = workout.targetSets(date)
                         val details = if (workout.optional) stringResource(R.string.optional_label)
                             else pluralStringResource(R.plurals.sets_each, target, target)
                         Secondary("$exercises · $details")
@@ -89,7 +96,6 @@ internal fun PlanScreen(
                     }
                 }
             }
-            item { TextButton(onClick = showLatest) { Text(stringResource(R.string.latest_results)) } }
         }
     }
 }
@@ -101,20 +107,24 @@ internal fun LatestScreen(snapshot: Snapshot, back: () -> Unit) {
     LazyColumn(contentPadding = BodyPadding, verticalArrangement = ItemSpacing) {
         item {
             TextButton(onClick = back) { Text(stringResource(R.string.back)) }
-            PageTitle(R.string.latest_results)
+            PageTitle(R.string.latest_results, stringResource(R.string.latest_results_description))
         }
-        item {
-            OutlinedTextField(query, { query = it }, label = { Text(stringResource(R.string.find_exercise)) },
-                singleLine = true, modifier = Modifier.fillMaxWidth())
+        if (snapshot.latest.isEmpty()) {
+            item { Secondary(stringResource(R.string.no_synced_results)) }
+        } else {
+            item {
+                OutlinedTextField(query, { query = it }, label = { Text(stringResource(R.string.find_exercise)) },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+            if (results.isEmpty()) item { Secondary(stringResource(R.string.no_results)) }
         }
-        if (results.isEmpty()) item { Secondary(stringResource(R.string.no_results)) }
         items(results, key = { it.id }) { exercise ->
             val result = snapshot.latest.getValue(exercise.id)
             Card {
                 Column(CardPadding, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(exercise.name, style = MaterialTheme.typography.titleMedium)
                     Secondary(result.date.toString())
-                    ResultLine(result.sets)
+                    SetList(result.sets)
                 }
             }
         }
@@ -182,13 +192,22 @@ private fun statusLabel(state: String): Int = when (state) {
 }
 
 @Composable
-internal fun ReviewWorkout(record: LoggedWorkout, draft: Boolean, busy: Boolean, back: () -> Unit, finish: () -> Unit) {
+internal fun ReviewWorkout(
+    record: LoggedWorkout,
+    draft: Boolean,
+    busy: Boolean,
+    back: () -> Unit,
+    changeDate: ((LocalDate) -> Unit)? = null,
+    finish: () -> Unit,
+) {
     val recorded = record.exercises.filter { it.sets.isNotEmpty() }
     LazyColumn(contentPadding = BodyPadding, verticalArrangement = ItemSpacing) {
         item {
             TextButton(onClick = back) { Text(stringResource(R.string.back)) }
             PageTitle(if (draft) R.string.review_workout else R.string.workout_summary)
-            Secondary("${record.workout.id}  ·  ${record.workout.name}  ·  ${record.date}")
+            Secondary("${record.workout.id}  ·  ${record.workout.name}")
+            if (changeDate == null) Secondary(record.date.toString())
+            else WorkoutDateButton(record.date, busy, changeDate)
             if (!draft) Secondary(stringResource(statusLabel(record.session.state)))
             if (record.session.state == CONFLICT) Text(stringResource(R.string.conflict_details))
         }
@@ -201,7 +220,7 @@ internal fun ReviewWorkout(record: LoggedWorkout, draft: Boolean, busy: Boolean,
                     if (planned != null && exercise.row.name != planned) {
                         Secondary(stringResource(R.string.substituted_for, planned))
                     }
-                    ResultLine(exercise.sets.map { it.value() })
+                    SetList(exercise.sets.map { it.value() })
                 }
             }
         }
@@ -211,6 +230,18 @@ internal fun ReviewWorkout(record: LoggedWorkout, draft: Boolean, busy: Boolean,
         }
         if (draft) item {
             Button(onClick = finish, enabled = !busy && recorded.isNotEmpty()) { Text(stringResource(R.string.finish_workout)) }
+        }
+    }
+}
+
+@Composable
+private fun SetList(sets: List<WorkingSet>) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        sets.forEachIndexed { index, set ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Secondary(stringResource(R.string.set_number, index + 1))
+                Text(setText(set), style = MaterialTheme.typography.bodyLarge)
+            }
         }
     }
 }

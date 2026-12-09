@@ -27,6 +27,11 @@
     <string name="port">Port</string>
     <string name="save_address">Save address</string>
     <string name="log_workout">Log workout</string>
+    <string name="workout_date">Workout date · %1$s</string>
+    <string name="sets_per_exercise">Sets per exercise</string>
+    <string name="plan_sets_default">Plan default for this date is %1$d.</string>
+    <string name="use_plan_default">Use plan default</string>
+    <string name="save">Save</string>
     <string name="instructions">Warm-up and instructions</string>
     <string name="hide_instructions">Hide instructions</string>
     <plurals name="set_count">
@@ -52,6 +57,7 @@
     <string name="add_extra_set">Save extra set</string>
     <string name="save_set">Save changes</string>
     <string name="logged_set">%1$d. %2$s</string>
+    <string name="set_number">Set %1$d</string>
     <string name="edit">Edit</string>
     <string name="remove_set">Remove set</string>
     <string name="skipped">Skipped</string>
@@ -79,6 +85,8 @@
     <string name="cancel">Cancel</string>
     <string name="back">Back</string>
     <string name="latest_results">Latest results</string>
+    <string name="latest_results_description">The most recent recorded sets for each exercise on your Mac.</string>
+    <string name="no_synced_results">No results have been downloaded yet. Tap Sync to refresh, or finish and sync a workout.</string>
     <string name="no_results">No matching results.</string>
     <string name="storage_unavailable">Workout storage is unavailable.</string>
 </resources>
