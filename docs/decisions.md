@@ -1,0 +1,23 @@
+# Project decisions
+
+## Keep the workout archive in the user's repository
+
+SetRelay started with an existing Git archive of workouts. The Mac holds the plan and durable history so the user can inspect, correct, and back up their records with familiar tools. One file per workout keeps each addition or correction easy to review in Git. Keeping historical exercise names, source order, and decimal loads intact makes the converted archive faithful to the original logs. The phone saves progress locally because a workout has to survive poor reception and app restarts. A draft keeps its starting plan so a later plan edit cannot change the targets mid-session. (`047ff3e`, v0.1.0)
+
+## Keep uploads safe to retry and corrections safe to keep
+
+A connection can drop after the Mac saves a workout but before the phone receives confirmation. Retrying the same workout with the same contents lets the Mac recognize the earlier upload and preserve any correction made in the meantime. A finished workout can be removed individually while it is known to exist only on the phone. Once an upload has been attempted, the phone keeps the workout available for retry because the Mac may already have saved it. Reset is a separate, confirmed choice to erase the phone's copy and pairing. The Mac remains the archive. (`047ff3e`, `6f8e6a1`)
+
+## Let the date describe when the workout happened
+
+Retroactive logging matters when a workout is entered the next day or reconstructed from notes. The global training block originally described the programming period, but using it to control which dates were available got in the way of recording the actual date. Dated set-count overrides express the programming constraints on their own. Older plans can still be opened without asking their owners to edit historical files. (`016635d`, `a0fc1eb`, `6f8e6a1`)
+
+## Use the last working load as a starting point
+
+The previous workout gives the user a practical starting load, especially when it differs from the written plan. Keep both visible so the user can judge whether to follow the plan or repeat the last load. Start reps blank so each set records what the user actually completed. (`047ff3e`)
+
+## Make pairing easy and keep syncing deliberate
+
+The first version used a pairing file carrying a shared credential. Copying that file to the phone made setup depend on a separate transfer and left a reusable credential in the copied file. The QR flow uses an expiring invitation to establish trust in the server and enroll the phone with its own credential. Keeping server identity independent of the network address lets a paired phone reconnect after an address change while preserving HTTPS verification. (`047ff3e`, `6f8e6a1`)
+
+Sync belongs in Connection because that is where the user can see which server is paired, which workouts are pending, and when data last arrived. Pairing can load the plan immediately, while sending previously queued workouts remains an explicit choice. That distinction matters when pairing with a temporary test server or moving to another computer. (`a0fc1eb`, `6f8e6a1`)

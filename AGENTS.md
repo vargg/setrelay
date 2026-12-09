@@ -1,6 +1,15 @@
 # SetRelay
 
-Read [plan.md](plan.md) before changing product behavior. The root Go module builds the CLI in `cmd/setrelay`. The Android app is the Gradle module `:android:app`. Keep the CLI executable and app name as `setrelay` and SetRelay, respectively.
+Read [the decision history](docs/decisions.md) before revisiting a design choice. Keep the CLI executable and app name as `setrelay` and SetRelay, respectively.
+
+## Project principles
+
+- Keep workout data under the user's control. The separate data repository owns the plan and the synced workout history. Write records that users can review and correct in Git, and preserve the exact exercise names and decimal loads in historical data.
+- Make recording dependable offline. Save each set as it is recorded and preserve the plan a draft started with, so a restart or plan refresh cannot change the workout in progress.
+- Treat an upload without a reply as possibly saved. Retry with the original workout identity and payload to avoid duplicates and preserve edits made on the Mac. Allow individual deletion while a completed workout is still known to exist only on the phone.
+- Give the user control over transfers and deletion. Pairing establishes trust and downloads the plan. Wait for an explicit sync before sending workouts, and ask for confirmation before erasing local app data.
+- Draw trust from the paired server identity. A change in network address should preserve certificate verification, while a new server identity requires a new pairing.
+- Keep durable rationale in `docs/`. When a choice changes, record what prompted it and which constraints still matter. Leave implementation details to the code and tests.
 
 ## Local skills
 
@@ -18,13 +27,7 @@ Load the relevant `SKILL.md` and any referenced sections before working in these
 
 ## Build and verify
 
-- From the repo root, run `make` for both local builds, or `make cli` and `make app` individually. The executable is at `bin/setrelay` and the APK is at `android/app/build/outputs/apk/debug/app-debug.apk`.
-- Run `make test` for Go verification and `make test-android` with a phone or emulator attached for Android lint and instrumentation tests. The Makefile finds the standard macOS JDK and SDK locations. Set `JAVA_HOME` and `ANDROID_HOME` for custom locations.
-- Use the root Gradle wrapper and the version catalog in `gradle/libs.versions.toml`. Keep Kotlin and the Compose compiler plugin aligned with the Android Gradle plugin.
-
-## Data and sync
-
-- Use explicit `--data-dir` for CLI commands that access workout data. Treat `~/notes/workoutlog` as the user's separate data repository. Use temporary data directories and synthetic fixtures for tests. Keep real records, pairing files, tokens, and private keys out of the source repository.
-- Preserve exact legacy exercise names and decimal loads. Use the full session UUID to identify an upload and keep its stored digest through Mac-side corrections.
-- Keep plan refresh and upload state transitions transactional in Room. A workout in progress keeps the plan snapshot it started with. Retry uploads using the same recorded payload.
-- Verify HTTPS using the paired CA and TLS name even if the server address changes.
+- Use the repo's `make` targets and Gradle wrapper so local verification matches the project's build setup. Run `make test` for Go changes and `make test-android` for Android changes with a phone or emulator attached. Keep Kotlin and the Compose compiler plugin aligned with the Android Gradle plugin.
+- Use a temporary `--data-dir` and synthetic records for tests. Treat `~/notes/workoutlog` as the user's separate data repository. Keep real records and server credentials out of source control.
+- When changing storage or transfers, verify the failure cases that protect user data, including interrupted uploads, app restarts, and a server address change. Exercise user-facing changes on an emulator or phone.
+- Verify local-network permission handling on a physical device before raising Android's target to API 37. Pairing and sync depend on reaching the local server.
