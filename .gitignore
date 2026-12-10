@@ -17,4 +17,5 @@ local.properties
 *.pairing.json
 *.jks
 *.keystore
+*.p12
 *.key

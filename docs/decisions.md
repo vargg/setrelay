@@ -25,3 +25,7 @@ Rest length belongs to the workout in `plan.yaml`, so the Mac stays the single p
 The first version used a pairing file carrying a shared credential. Copying that file to the phone made setup depend on a separate transfer and left a reusable credential in the copied file. The QR flow uses an expiring invitation to establish trust in the server and enroll the phone with its own credential. Keeping server identity independent of the network address lets a paired phone reconnect after an address change while preserving HTTPS verification. (`047ff3e`, `6f8e6a1`)
 
 Sync belongs in Connection because that is where the user can see which server is paired, which workouts are pending, and when data last arrived. Pairing can load the plan immediately, while sending previously queued workouts remains an explicit choice. That distinction matters when pairing with a temporary test server or moving to another computer. (`a0fc1eb`, `6f8e6a1`)
+
+## Distribute the Android app from the same Git tag as the CLI
+
+Publishing both downloads together gives users a matched app and server without requiring them to install Android build tools. Reusing one release signing key lets Android accept updates in place and preserve offline workouts. The owner keeps a secure backup because future updates depend on that key. Release signing uses GitHub Actions secrets so the public source tree can be shared safely.

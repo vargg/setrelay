@@ -4,6 +4,8 @@ SetRelay lets you prepare a workout on your Mac, log sets offline on Android, an
 
 ## Build and pair
 
+For a ready-to-install build, look for `setrelay-vX.Y.Z-android.apk` and the CLI archive for your computer on the same [GitHub release](https://github.com/vargg/setrelay/releases).
+
 From the source repository, run `make` to build both the CLI and the debug APK.
 `make cli` builds `bin/setrelay` and `make app` builds `android/app/build/outputs/apk/debug/app-debug.apk`.
 The Makefile uses the standard Android Studio JDK and SDK locations on macOS. Set `JAVA_HOME` and `ANDROID_HOME` if yours are elsewhere.
