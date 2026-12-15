@@ -2,8 +2,11 @@ package dev.setrelay.app
 
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -91,6 +94,10 @@ private val RelayShapes = Shapes(
 )
 
 internal val ContentWidth = 680.dp
+internal val ControlHeight = 48.dp
+internal val BodyPadding = PaddingValues(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 24.dp)
+internal val ItemSpacing = Arrangement.spacedBy(12.dp)
+internal val CardPadding = Modifier.fillMaxWidth().padding(16.dp)
 internal const val ShortMotionMillis = 160
 
 internal fun <T> shortMotion() = tween<T>(durationMillis = ShortMotionMillis)

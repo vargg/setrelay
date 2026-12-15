@@ -29,12 +29,15 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
+internal fun formatWorkoutDate(date: LocalDate): String =
+    date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun WorkoutDateButton(date: LocalDate, busy: Boolean, change: (LocalDate) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
-    val label = date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
-    TextButton(onClick = { open = true }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+    val label = formatWorkoutDate(date)
+    TextButton(onClick = { open = true }, enabled = !busy, modifier = Modifier.heightIn(min = ControlHeight)) {
         Text(stringResource(R.string.workout_date, label))
     }
     if (open) {
@@ -63,7 +66,7 @@ internal fun WorkoutDateButton(date: LocalDate, busy: Boolean, change: (LocalDat
 @Composable
 internal fun SetTargetButton(target: Int, planDefault: Int, busy: Boolean, change: (Int?) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
-    TextButton(onClick = { open = true }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+    TextButton(onClick = { open = true }, enabled = !busy, modifier = Modifier.heightIn(min = ControlHeight)) {
         Text(pluralStringResource(R.plurals.sets_each, target, target))
     }
     if (open) {

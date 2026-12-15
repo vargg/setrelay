@@ -12,8 +12,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.time.LocalDate
 import java.util.UUID
+import javax.net.ssl.SSLException
 
 internal data class RelayState(
     val local: LocalWorkouts? = null,
@@ -22,10 +24,14 @@ internal data class RelayState(
     val busy: Boolean = false,
     val syncing: Boolean = false,
     val message: String? = null,
+    val connectionError: ConnectionError? = null,
     val rest: RestTimer? = null,
     val savedSet: SavedSet? = null,
     val exerciseChoice: ExerciseChoice? = null,
 )
+
+internal enum class ConnectionAction { PAIR, SYNC, ADDRESS }
+internal data class ConnectionError(val action: ConnectionAction, val message: String)
 
 // In-memory only: the rest timer is a foreground aid and is not restored after process death.
 internal data class RestTimer(val sessionId: String, val deadlineMillis: Long)
@@ -105,7 +111,7 @@ internal class RelayViewModel(application: Application) : AndroidViewModel(appli
     fun dismissMessage(message: String) {
         mutable.update { if (it.message == message) it.copy(message = null) else it }
     }
-    fun pair(code: String) = action(syncing = true) {
+    fun pair(code: String) = action(syncing = true, connectionAction = ConnectionAction.PAIR) {
         val message = withContext(Dispatchers.IO) {
             sync.pair(code)
             try {
@@ -122,9 +128,9 @@ internal class RelayViewModel(application: Application) : AndroidViewModel(appli
     fun cameraPermissionMissing() {
         mutable.update { it.copy(message = getApplication<Application>().getString(R.string.camera_permission_needed)) }
     }
-    fun saveAddress(host: String, port: String) = action {
+    fun saveAddress(host: String, port: String) = action(connectionAction = ConnectionAction.ADDRESS) {
         withContext(Dispatchers.IO) { sync.saveAddress(host, port) }
-        mutable.update { it.copy(message = "Server address saved.") }
+        mutable.update { it.copy(message = getApplication<Application>().getString(R.string.address_saved)) }
     }
 
     fun reset() = action {
@@ -134,27 +140,48 @@ internal class RelayViewModel(application: Application) : AndroidViewModel(appli
             message = getApplication<Application>().getString(R.string.app_reset)) }
     }
 
-    fun sync() = action(syncing = true) {
+    fun sync() = action(syncing = true, connectionAction = ConnectionAction.SYNC) {
         val result = withContext(Dispatchers.IO) { sync.run() }
+        val resources = getApplication<Application>().resources
         val message = when {
-            result.conflicts > 0 -> "Plan refreshed. ${result.conflicts} workout conflict(s) need review."
-            result.uploaded > 0 -> "Plan refreshed. ${result.uploaded} workout(s) synced."
-            else -> "Plan and latest results refreshed."
+            result.conflicts > 0 -> resources.getQuantityString(
+                R.plurals.sync_conflicts, result.conflicts, result.conflicts,
+            )
+            result.uploaded > 0 -> resources.getQuantityString(
+                R.plurals.sync_uploaded, result.uploaded, result.uploaded,
+            )
+            else -> getApplication<Application>().getString(R.string.sync_complete)
         }
         mutable.update { it.copy(message = message) }
     }
 
+    fun dismissConnectionError() {
+        mutable.update { it.copy(connectionError = null) }
+    }
+
     @MainThread
-    private fun action(syncing: Boolean = false, block: suspend () -> Unit) {
+    private fun action(
+        syncing: Boolean = false,
+        connectionAction: ConnectionAction? = null,
+        block: suspend () -> Unit,
+    ) {
         if (mutable.value.busy) return
-        mutable.update { it.copy(busy = true, syncing = syncing, message = null) }
+        mutable.update { it.copy(busy = true, syncing = syncing, message = null, connectionError = null) }
         viewModelScope.launch {
             try {
                 block()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update { it.copy(message = e.message ?: "The operation failed.") }
+                mutable.update {
+                    if (connectionAction == null) {
+                        it.copy(message = getApplication<Application>().getString(R.string.action_failed))
+                    } else {
+                        it.copy(connectionError = ConnectionError(
+                            connectionAction, connectionErrorMessage(connectionAction, e),
+                        ))
+                    }
+                }
             } finally {
                 val local = runCatching { withContext(Dispatchers.IO) { store.local() } }
                 val connection = sync.connection()
@@ -166,12 +193,34 @@ internal class RelayViewModel(application: Application) : AndroidViewModel(appli
                             val row = local.getOrNull()?.history?.firstOrNull { it.uuid == workout.session.uuid }
                             if (row == null) workout else workout.copy(session = row)
                         },
-                        message = current.message ?: local.exceptionOrNull()?.message,
+                        message = current.message ?: local.exceptionOrNull()?.let {
+                            getApplication<Application>().getString(R.string.storage_refresh_failed)
+                        },
                         busy = false,
                         syncing = false,
                     )
                 }
             }
         }
+    }
+
+    private fun connectionErrorMessage(action: ConnectionAction, error: Exception): String {
+        val resource = when (action) {
+            ConnectionAction.ADDRESS -> if (error is IllegalArgumentException) {
+                R.string.invalid_server_address
+            } else R.string.address_save_failed
+            ConnectionAction.PAIR -> when {
+                error is IllegalArgumentException -> R.string.invalid_pairing_code
+                error is IOException && error.message?.startsWith("This pairing code is unavailable.") == true ->
+                    R.string.pairing_code_unavailable
+                else -> R.string.pairing_connection_failed
+            }
+            ConnectionAction.SYNC -> when (error) {
+                is SSLException -> R.string.server_identity_failed
+                is IOException -> R.string.sync_connection_failed
+                else -> R.string.sync_response_failed
+            }
+        }
+        return getApplication<Application>().getString(resource)
     }
 }

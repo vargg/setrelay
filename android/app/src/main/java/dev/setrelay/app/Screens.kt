@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,9 +39,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
@@ -50,18 +51,6 @@ import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Date
 import java.util.Locale
-
-internal val BodyPadding = PaddingValues(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 24.dp)
-internal val ItemSpacing = Arrangement.spacedBy(12.dp)
-internal val CardPadding = Modifier.fillMaxWidth().padding(16.dp)
-
-@Composable
-internal fun PageTitle(@StringRes title: Int) {
-    Text(
-        stringResource(title), Modifier.semantics { heading() },
-        style = MaterialTheme.typography.headlineLarge,
-    )
-}
 
 @Composable
 internal fun Secondary(text: String) {
@@ -115,11 +104,11 @@ internal fun PlanScreen(
     var dateOverride by rememberSaveable { mutableStateOf<String?>(null) }
     val date = dateOverride?.let(LocalDate::parse) ?: LocalDate.now()
     ScreenList {
-        item { PageTitle(R.string.training_plan) }
         if (draft != null) item {
             Panel(MaterialTheme.colorScheme.primaryContainer) {
                 RelayStatus(DRAFT)
                 Text(draft.workout.name, style = MaterialTheme.typography.headlineSmall)
+                Secondary(stringResource(R.string.finish_or_discard_draft))
                 PrimaryAction(stringResource(R.string.resume_workout), action = resume)
             }
         }
@@ -136,7 +125,7 @@ internal fun PlanScreen(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box(Modifier.weight(1f)) { WorkoutDateButton(date, busy) { dateOverride = it.toString() } }
                     TextButton(
-                        onClick = showLatest, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        onClick = showLatest, modifier = Modifier.weight(1f).heightIn(min = ControlHeight),
                     ) { Text(stringResource(R.string.latest_results)) }
                 }
             }
@@ -155,30 +144,49 @@ internal fun PlanScreen(
 private fun PlanWorkoutCard(workout: Workout, date: LocalDate, scheduled: Boolean, enabled: Boolean, begin: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val container = if (scheduled) colors.primaryContainer else colors.surfaceContainerLow
+    var expanded by rememberSaveable(workout.id, date) { mutableStateOf(false) }
+    val disclosureState = stringResource(if (expanded) R.string.expanded else R.string.collapsed)
     Card(
-        onClick = begin, enabled = enabled,
         colors = CardDefaults.cardColors(
-            containerColor = container, disabledContainerColor = container,
-            contentColor = colors.onSurface, disabledContentColor = colors.onSurface,
+            containerColor = container,
+            contentColor = colors.onSurface,
         ),
     ) {
         Column(CardPadding, verticalArrangement = Arrangement.spacedBy(7.dp)) {
             if (scheduled) StatusLabel(R.string.scheduled, colors.surfaceContainerLowest, colors.onSurface)
             Row(
+                Modifier.fillMaxWidth().heightIn(min = ControlHeight)
+                    .clickable(role = Role.Button) { expanded = !expanded }
+                    .semantics(mergeDescendants = true) {
+                        stateDescription = disclosureState
+                    },
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     stringResource(R.string.plan_workout_name, workout.id, workout.name),
                     Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall,
                 )
-                if (enabled) RelayIcon(R.drawable.ic_chevron)
+                RelayIcon(if (expanded) R.drawable.ic_collapse else R.drawable.ic_expand)
             }
             val exercises = pluralStringResource(R.plurals.exercise_count, workout.slots.size, workout.slots.size)
             val target = workout.targetSets(date)
             val details = if (workout.optional) stringResource(R.string.optional_label)
                 else pluralStringResource(R.plurals.sets_each, target, target)
             Secondary(stringResource(R.string.workout_metadata, exercises, details))
-            Secondary(workout.slots.joinToString(" · ") { it.exercise.name })
+            val visibleSlots = workout.slots.take(if (expanded) workout.slots.size else 3)
+            Secondary(visibleSlots.joinToString(" · ") { it.exercise.name })
+            if (!expanded && workout.slots.size > visibleSlots.size) {
+                Secondary(stringResource(R.string.more_exercises, workout.slots.size - visibleSlots.size))
+            }
+            if (scheduled) {
+                PrimaryAction(stringResource(R.string.start_workout), enabled = enabled, action = begin)
+            } else {
+                OutlinedButton(
+                    onClick = begin, enabled = enabled,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = ControlHeight),
+                    shape = MaterialTheme.shapes.medium,
+                ) { Text(stringResource(R.string.start_workout)) }
+            }
         }
     }
 }
@@ -201,7 +209,7 @@ internal fun LatestScreen(snapshot: Snapshot) {
             val result = snapshot.latest.getValue(exercise.id)
             Panel {
                 Text(exercise.name, style = MaterialTheme.typography.titleLarge)
-                Secondary(result.date.toString())
+                Secondary(formatWorkoutDate(result.date))
                 SetList(result.sets)
             }
         }
@@ -255,10 +263,12 @@ internal fun ConnectionScreen(
     busy: Boolean,
     syncing: Boolean,
     pendingCount: Int,
+    error: ConnectionError?,
     save: (String, String) -> Unit,
     sync: () -> Unit,
     scan: () -> Unit,
     reset: () -> Unit,
+    dismissError: () -> Unit,
 ) {
     var host by rememberSaveable(connection.host) { mutableStateOf(connection.host) }
     var port by rememberSaveable(connection.port) { mutableStateOf(connection.port.toString()) }
@@ -267,7 +277,6 @@ internal fun ConnectionScreen(
     val pending = if (pendingCount == 0) stringResource(R.string.no_pending_workouts)
         else pluralStringResource(R.plurals.pending_workouts, pendingCount, pendingCount)
     ScreenList {
-        item { PageTitle(R.string.connection) }
         item {
             Panel {
                 val colors = MaterialTheme.colorScheme
@@ -280,14 +289,22 @@ internal fun ConnectionScreen(
                     Secondary(if (lastSync == null) stringResource(R.string.never_synced) else stringResource(R.string.last_sync, lastSync))
                     Secondary(pending)
                     if (!addressSaved) Secondary(stringResource(R.string.save_before_sync))
+                    if (error != null && error.action != ConnectionAction.ADDRESS) {
+                        ErrorMessage(error.message)
+                    }
                     if (syncing) LinearProgressIndicator(Modifier.fillMaxWidth())
                     PrimaryAction(
-                        stringResource(if (syncing) R.string.syncing else R.string.sync),
+                        stringResource(when {
+                            syncing -> R.string.syncing
+                            error?.action == ConnectionAction.SYNC -> R.string.retry_sync
+                            else -> R.string.sync
+                        }),
                         enabled = addressSaved && !busy, action = sync,
                     )
                 } else {
                     Secondary(stringResource(R.string.connection_instructions))
                     if (pendingCount > 0) Secondary(pending)
+                    if (error != null) ErrorMessage(error.message)
                     if (syncing) LinearProgressIndicator(Modifier.fillMaxWidth())
                     PrimaryAction(stringResource(R.string.scan_qr), enabled = !busy, action = scan)
                 }
@@ -296,19 +313,20 @@ internal fun ConnectionScreen(
         if (connection.paired) item {
             Panel {
                 Text(stringResource(R.string.server_address), style = MaterialTheme.typography.titleLarge)
+                if (error?.action == ConnectionAction.ADDRESS) ErrorMessage(error.message)
                 OutlinedTextField(
-                    host, { host = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.host)) },
+                    host, { host = it; dismissError() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.host)) },
                     enabled = !busy, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 )
                 OutlinedTextField(
-                    port, { port = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.port)) },
+                    port, { port = it; dismissError() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.port)) },
                     enabled = !busy, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 )
                 OutlinedButton(
                     onClick = { save(host, port) }, enabled = !addressSaved && !busy,
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    modifier = Modifier.heightIn(min = ControlHeight),
                 ) { Text(stringResource(R.string.save_address)) }
-                TextButton(onClick = scan, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                TextButton(onClick = scan, enabled = !busy, modifier = Modifier.heightIn(min = ControlHeight)) {
                     Text(stringResource(R.string.scan_qr))
                 }
             }
@@ -320,7 +338,6 @@ internal fun ConnectionScreen(
 @Composable
 internal fun HistoryScreen(history: List<SessionRow>, busy: Boolean, open: (String) -> Unit, showPlan: () -> Unit) {
     ScreenList {
-        item { PageTitle(R.string.workouts) }
         if (history.isEmpty()) item {
             EmptyPanel(R.drawable.ic_history, R.string.no_workouts_title, R.string.no_workouts, R.string.view_plan, showPlan)
         }
@@ -332,7 +349,7 @@ internal fun HistoryScreen(history: List<SessionRow>, busy: Boolean, open: (Stri
                 Row(CardPadding, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(stringResource(R.string.workout_id, workout.workoutId), style = MaterialTheme.typography.titleLarge)
-                        Secondary(workout.date)
+                        Secondary(formatWorkoutDate(LocalDate.parse(workout.date)))
                         RelayStatus(workout.state)
                     }
                     RelayIcon(R.drawable.ic_chevron)
@@ -351,6 +368,25 @@ private fun RelayStatus(state: String) {
         SYNCED -> StatusLabel(R.string.synced, colors.primaryContainer, colors.onPrimaryContainer, R.drawable.ic_check)
         DRAFT -> StatusLabel(R.string.workout_in_progress, colors.secondaryContainer, colors.onSecondaryContainer)
         else -> StatusLabel(R.string.pending, colors.secondaryContainer, colors.onSecondaryContainer)
+    }
+}
+
+@Composable
+private fun ErrorMessage(message: String) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Row(
+            Modifier.padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RelayIcon(R.drawable.ic_warning)
+            Text(message, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 
@@ -382,7 +418,7 @@ internal fun ReviewWorkout(
             item {
                 Panel {
                     Text(record.workout.name, style = MaterialTheme.typography.headlineMedium)
-                    if (changeDate == null) Secondary(record.date.toString())
+                    if (changeDate == null) Secondary(formatWorkoutDate(record.date))
                     else WorkoutDateButton(record.date, busy, changeDate)
                     if (!draft) RelayStatus(record.session.state)
                     if (record.session.state == CONFLICT) Text(stringResource(R.string.conflict_details))
@@ -420,7 +456,7 @@ internal fun ReviewWorkout(
 internal fun ConfirmedDeleteButton(@StringRes label: Int, @StringRes details: Int, busy: Boolean, delete: () -> Unit) {
     var confirming by rememberSaveable { mutableStateOf(false) }
     val colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-    TextButton(onClick = { confirming = true }, enabled = !busy, colors = colors, modifier = Modifier.heightIn(min = 48.dp)) {
+    TextButton(onClick = { confirming = true }, enabled = !busy, colors = colors, modifier = Modifier.heightIn(min = ControlHeight)) {
         Text(stringResource(label))
     }
     if (confirming) AlertDialog(

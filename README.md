@@ -52,7 +52,7 @@ Phones upgrading from file-based pairing need to scan once. Existing drafts and 
 
 ## Log and sync
 
-1. Choose a workout under **Plan**. Open **Workout details** to change the workout date or set target and to read the warm-up and instructions. You can change the workout date before its first upload.
+1. Under **Plan**, tap a workout title to review all its exercises, then tap **Start workout**. Open **Workout details** to change the workout date or set target and to read the warm-up and instructions. You can change the workout date before its first upload.
 2. Enter reps and save each working set. The first set uses the latest downloaded load when available. An exercise can be swapped or skipped before it has recorded sets.
 3. Tap **Review**, then **Finish workout**. Under **Workouts**, the session shows its upload status.
 4. Open **Connection** and tap **Sync** while the Mac is reachable. The server prints the saved YAML path. Correct a synced set in that file while keeping `submission_sha256` intact. The next sync refreshes **Latest results**.

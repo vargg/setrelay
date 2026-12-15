@@ -40,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -111,7 +112,7 @@ internal fun LogWorkout(
                 item { WorkoutDetails(draft, busy, model) }
                 items(exerciseList, key = { it.row.id }) { entry ->
                     ExerciseCard(
-                        entry, draft.slotFor(entry), draft.previousFor(entry, latestSnapshot), target,
+                        entry, target,
                         active = entry.row.id == selectedId, editing = editing.takeIf { entry.row.id == selectedId },
                         busy = busy,
                         select = {
@@ -128,7 +129,7 @@ internal fun LogWorkout(
                 item {
                     OutlinedButton(
                         onClick = { pick(null) }, enabled = !busy,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = ControlHeight),
                         shape = MaterialTheme.shapes.medium,
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -146,6 +147,8 @@ internal fun LogWorkout(
             val rest = state.rest?.takeIf { it.sessionId == draft.session.uuid }
             SetEditor(
                 entry = active?.takeUnless { it.row.skipped },
+                slot = active?.let { draft.slotFor(it) },
+                previous = active?.let { draft.previousFor(it, latestSnapshot) },
                 editing = editable,
                 target = target,
                 reps = reps, changeReps = { reps = it },
@@ -177,15 +180,16 @@ private fun LoggedExercise.startingLoad(draft: LoggedWorkout, latest: Snapshot?)
 @Composable
 private fun WorkoutDetails(draft: LoggedWorkout, busy: Boolean, model: RelayViewModel) {
     var expanded by rememberSaveable { mutableStateOf(false) }
+    val disclosureState = stringResource(if (expanded) R.string.expanded else R.string.collapsed)
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            Modifier.fillMaxWidth().heightIn(min = ControlHeight)
                 .clickable(role = Role.Button) { expanded = !expanded }
-                .semantics { selected = expanded }.padding(horizontal = 16.dp, vertical = 8.dp),
+                .semantics { stateDescription = disclosureState }.padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(stringResource(R.string.workout_details), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            RelayIcon(if (expanded) R.drawable.ic_expand else R.drawable.ic_chevron)
+            RelayIcon(if (expanded) R.drawable.ic_collapse else R.drawable.ic_expand)
         }
         AnimatedVisibility(
             expanded, enter = fadeIn(shortMotion()) + expandVertically(shortMotion()),
@@ -212,8 +216,6 @@ private fun WorkoutDetails(draft: LoggedWorkout, busy: Boolean, model: RelayView
 @Composable
 private fun ExerciseCard(
     entry: LoggedExercise,
-    slot: Slot?,
-    previous: PreviousResult?,
     target: Int,
     active: Boolean,
     editing: Int?,
@@ -239,11 +241,12 @@ private fun ExerciseCard(
                     else pluralStringResource(R.plurals.set_progress, target, count, target)
                 Text(progress, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
             }
-            RelayIcon(when {
-                active -> R.drawable.ic_expand
+            val icon = when {
                 !row.skipped && entry.sets.size >= target -> R.drawable.ic_check
-                else -> R.drawable.ic_chevron
-            })
+                !active -> R.drawable.ic_chevron
+                else -> null
+            }
+            if (icon != null) RelayIcon(icon)
         }
         AnimatedVisibility(
             active, enter = expandVertically(shortMotion()) + fadeIn(shortMotion()),
@@ -253,7 +256,6 @@ private fun ExerciseCard(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                ExerciseContext(slot, previous, row, target)
                 if (entry.sets.isEmpty()) {
                     MoveExerciseActions(row.skipped, busy || !active, swap, toggleSkip)
                 } else {
@@ -261,7 +263,7 @@ private fun ExerciseCard(
                     entry.sets.forEachIndexed { index, saved ->
                         TextButton(
                             onClick = { edit(saved.position) }, enabled = active && !busy,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+                            modifier = Modifier.fillMaxWidth().heightIn(min = ControlHeight).semantics {
                                 selected = saved.position == editing
                             },
                         ) {
@@ -278,20 +280,20 @@ private fun ExerciseCard(
 @Composable
 private fun MoveExerciseActions(skipped: Boolean, busy: Boolean, swap: () -> Unit, toggleSkip: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        TextButton(onClick = swap, enabled = !busy, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+        TextButton(onClick = swap, enabled = !busy, modifier = Modifier.weight(1f).heightIn(min = ControlHeight)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 RelayIcon(R.drawable.ic_swap)
                 Text(stringResource(R.string.swap_exercise))
             }
         }
-        TextButton(onClick = toggleSkip, enabled = !busy, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+        TextButton(onClick = toggleSkip, enabled = !busy, modifier = Modifier.weight(1f).heightIn(min = ControlHeight)) {
             Text(stringResource(if (skipped) R.string.resume_exercise else R.string.skip_exercise))
         }
     }
 }
 
 @Composable
-private fun ExerciseContext(slot: Slot?, previous: PreviousResult?, row: ExerciseRow, target: Int) {
+internal fun ExerciseContext(slot: Slot?, previous: PreviousResult?, row: ExerciseRow, target: Int) {
     if (slot != null) {
         val planned = loadText(slot.exercise.loadType, slot.startKg)
         val sets = pluralStringResource(R.plurals.set_count, target, target)
@@ -300,7 +302,7 @@ private fun ExerciseContext(slot: Slot?, previous: PreviousResult?, row: Exercis
         if (slot.exercise.id != row.exerciseId) Secondary(stringResource(R.string.substituted_for, slot.exercise.name))
     }
     if (previous != null) {
-        Secondary(stringResource(R.string.previous_result, previous.date.toString()))
+        Secondary(stringResource(R.string.previous_result, formatWorkoutDate(previous.date)))
         ResultLine(previous.sets)
     }
 }

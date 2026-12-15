@@ -14,6 +14,11 @@
     <string name="plan_workout_name">%1$s · %2$s</string>
     <string name="workout_metadata">%1$s · %2$s</string>
     <string name="resume_workout">Resume workout</string>
+    <string name="start_workout">Start workout</string>
+    <string name="finish_or_discard_draft">Resume this workout before starting another, or open it and choose Discard workout.</string>
+    <string name="more_exercises">+%1$d more</string>
+    <string name="expanded">Expanded</string>
+    <string name="collapsed">Collapsed</string>
     <plurals name="exercise_count">
         <item quantity="one">%1$d exercise</item>
         <item quantity="other">%1$d exercises</item>
@@ -46,6 +51,27 @@
     <string name="host">Server IP or hostname</string>
     <string name="port">Port</string>
     <string name="save_address">Save address</string>
+    <string name="address_saved">Server address saved.</string>
+    <string name="retry_sync">Retry sync</string>
+    <string name="sync_complete">Plan and latest results refreshed.</string>
+    <plurals name="sync_uploaded">
+        <item quantity="one">Plan refreshed. %1$d workout synced.</item>
+        <item quantity="other">Plan refreshed. %1$d workouts synced.</item>
+    </plurals>
+    <plurals name="sync_conflicts">
+        <item quantity="one">Plan refreshed. %1$d workout conflict needs review on your Mac.</item>
+        <item quantity="other">Plan refreshed. %1$d workout conflicts need review on your Mac.</item>
+    </plurals>
+    <string name="invalid_server_address">Enter a valid server IP or hostname and a port from 1 to 65535.</string>
+    <string name="address_save_failed">The server address could not be saved. Try again.</string>
+    <string name="invalid_pairing_code">This pairing code is invalid. Scan the QR code shown by the SetRelay server.</string>
+    <string name="pairing_code_unavailable">This pairing code is no longer available. Start the server with --pair and scan the new code.</string>
+    <string name="pairing_connection_failed">Could not reach the Mac or verify its identity. Check the server, then scan the pairing code again.</string>
+    <string name="sync_connection_failed">Could not sync with your Mac. Check the connection and server address, then retry.</string>
+    <string name="server_identity_failed">The server identity could not be verified. If this is a different server, scan a new pairing QR code.</string>
+    <string name="sync_response_failed">The Mac returned data SetRelay could not read. Check that both apps are up to date, then retry.</string>
+    <string name="action_failed">The action could not be completed. Try again.</string>
+    <string name="storage_refresh_failed">SetRelay could not read the latest local workout state.</string>
     <string name="reset_app">Reset app data</string>
     <string name="reset_app_details">Erase the plan, pairing, and every workout stored on this phone, including unsynced workouts? Workouts already saved on your Mac will stay there.</string>
     <string name="app_reset">App data cleared. Scan a QR code to pair again.</string>

@@ -55,6 +55,8 @@ private val LoadStep = BigDecimal(STEP_KG)
 @Composable
 internal fun SetEditor(
     entry: LoggedExercise?,
+    slot: Slot?,
+    previous: PreviousResult?,
     editing: SetRow?,
     target: Int,
     reps: String,
@@ -99,6 +101,7 @@ internal fun SetEditor(
                             else stringResource(R.string.editing_set, entry.sets.indexOf(editing) + 1)
                         Text(context, style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
                     }
+                    ExerciseContext(slot, previous, row, target)
                     SetSteppers(row, reps, changeReps, validReps, kg, changeLoad, validKg, busy)
                     if (editing != null) {
                         Row(
@@ -108,7 +111,7 @@ internal fun SetEditor(
                             ConfirmedDeleteButton(R.string.remove_set, R.string.remove_set_details, busy) {
                                 remove(row.id, editing.position)
                             }
-                            TextButton(onClick = cancelEdit, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                            TextButton(onClick = cancelEdit, enabled = !busy, modifier = Modifier.heightIn(min = ControlHeight)) {
                                 Text(stringResource(R.string.cancel))
                             }
                         }
@@ -116,7 +119,7 @@ internal fun SetEditor(
                         TextButton(
                             onClick = { changeReps(last.reps.toString()); if (!bodyweight) changeLoad(last.kg.orEmpty()) },
                             enabled = !busy,
-                            modifier = Modifier.heightIn(min = 48.dp).align(Alignment.End),
+                            modifier = Modifier.heightIn(min = ControlHeight).align(Alignment.End),
                         ) {
                             Text(stringResource(R.string.fill_from_last_set))
                         }
@@ -213,7 +216,7 @@ private fun NumberStepper(
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             FilledTonalIconButton(
-                onClick = decrease, enabled = !busy && canDecrease, modifier = Modifier.size(48.dp),
+                onClick = decrease, enabled = !busy && canDecrease, modifier = Modifier.size(ControlHeight),
                 shape = MaterialTheme.shapes.small,
             ) { RelayIcon(R.drawable.ic_minus, decreaseLabel) }
             BasicTextField(
@@ -239,7 +242,7 @@ private fun NumberStepper(
                         border = BorderStroke(if (focused) 2.dp else 1.dp, border),
                     ) {
                         Box(
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 6.dp),
+                            Modifier.fillMaxWidth().heightIn(min = ControlHeight).padding(horizontal = 6.dp, vertical = 6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (value.isEmpty() && !focused) {
@@ -251,7 +254,7 @@ private fun NumberStepper(
                 },
             )
             FilledTonalIconButton(
-                onClick = increase, enabled = !busy && canIncrease, modifier = Modifier.size(48.dp),
+                onClick = increase, enabled = !busy && canIncrease, modifier = Modifier.size(ControlHeight),
                 shape = MaterialTheme.shapes.small,
             ) { RelayIcon(R.drawable.ic_plus, increaseLabel) }
         }

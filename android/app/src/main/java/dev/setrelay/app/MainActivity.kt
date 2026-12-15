@@ -159,7 +159,11 @@ private fun RelayScreen(model: RelayViewModel) {
                         if (swapEntryId == null) R.string.add_exercise else R.string.swap_exercise,
                     )
                     visibleDetail == Detail.WORKOUT -> draft?.workout?.name.orEmpty()
-                    else -> stringResource(R.string.app_name)
+                    else -> stringResource(when (tab) {
+                        Tab.PLAN -> R.string.training_plan
+                        Tab.HISTORY -> R.string.workouts
+                        Tab.CONNECTION -> R.string.connection
+                    })
                 },
                 back = back.takeUnless { showTabs },
                 progress = draft?.targetProgress().takeIf { visibleDetail == Detail.WORKOUT },
@@ -195,10 +199,12 @@ private fun RelayScreen(model: RelayViewModel) {
                         busy = state.busy,
                         syncing = state.syncing,
                         pendingCount = local?.history?.count { it.state == PENDING || it.state == FROZEN } ?: 0,
+                        error = state.connectionError,
                         save = model::saveAddress,
                         sync = model::sync,
                         scan = scan,
                         reset = model::reset,
+                        dismissError = model::dismissConnectionError,
                     )
                 }
                 local == null -> if (state.busy) {
@@ -291,7 +297,7 @@ private fun RelayToolbar(title: String, back: (() -> Unit)?, progress: TargetPro
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (progress != null) TextButton(
-                    onClick = { review?.invoke() }, enabled = review != null, modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = { review?.invoke() }, enabled = review != null, modifier = Modifier.heightIn(min = ControlHeight),
                 ) {
                     Text(stringResource(R.string.review))
                 }
