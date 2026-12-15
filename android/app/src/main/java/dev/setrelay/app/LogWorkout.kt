@@ -1,113 +1,210 @@
 package dev.setrelay.app
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
-import java.math.BigDecimal
 
 @Composable
 internal fun LogWorkout(
     draft: LoggedWorkout,
     latestSnapshot: Snapshot?,
-    busy: Boolean,
-    rest: RestTimer?,
+    state: RelayState,
     model: RelayViewModel,
-    review: () -> Unit,
+    addedIndex: Int?,
+    acknowledgeAddition: () -> Unit,
+    pick: (Long?) -> Unit,
 ) {
     val target = draft.targetSets
-    var expanded by rememberSaveable(draft.session.uuid) { mutableStateOf<Long?>(null) }
-    var collapsed by rememberSaveable(draft.session.uuid) { mutableStateOf(false) }
-    var choosing by rememberSaveable { mutableStateOf(false) }
-    var swapId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var discard by rememberSaveable { mutableStateOf(false) }
-    var showWarmup by rememberSaveable(draft.session.uuid) { mutableStateOf(false) }
-    val open = if (collapsed) null else expanded
-        ?: draft.exercises.firstOrNull { !it.row.skipped && it.sets.size < target }?.row?.id
-    if (choosing) ExercisePicker(
-        pickerCatalog(latestSnapshot?.catalog.orEmpty(), draft.plan.catalog),
-        close = { choosing = false },
-        choose = {
-            model.choose(swapId, it)
-            if (swapId != null) expanded = swapId
-            choosing = false
-        },
-    )
-    if (discard) AlertDialog(
-        onDismissRequest = { discard = false },
-        title = { Text(stringResource(R.string.discard_workout)) },
-        text = { Text(stringResource(R.string.discard_details)) },
-        confirmButton = {
-            TextButton(onClick = { model.discard(draft.session.uuid); discard = false }, enabled = !busy) {
-                Text(stringResource(R.string.discard_workout))
+    val exerciseList = draft.exercises
+    val busy = state.busy
+    var selectedId by rememberSaveable {
+        mutableStateOf(draft.nextUnfinishedExercise()?.row?.id ?: exerciseList.firstOrNull()?.row?.id)
+    }
+    var editing by rememberSaveable(selectedId) { mutableStateOf<Int?>(null) }
+    val active = exerciseList.firstOrNull { it.row.id == selectedId }
+    val editable = active?.sets?.find { it.position == editing }
+    val startingLoad = active?.startingLoad(draft, latestSnapshot).orEmpty()
+    val (repsState, loadState) = key(selectedId, active?.row?.exerciseId, editing) {
+        val enteredReps = rememberSaveable { mutableStateOf(editable?.reps?.toString().orEmpty()) }
+        val enteredLoad = rememberSaveable { mutableStateOf(editable?.kg ?: startingLoad) }
+        enteredReps to enteredLoad
+    }
+    var reps by repsState
+    var kg by loadState
+    val listState = rememberLazyListState()
+    val focus = LocalFocusManager.current
+    val saved = state.savedSet?.takeIf { it.sessionId == draft.session.uuid }
+
+    LaunchedEffect(busy, saved?.id) {
+        if (!busy && saved != null) {
+            if (selectedId == saved.entryId && active != null) {
+                focus.clearFocus()
+                editing = null
+                reps = ""
+                kg = startingLoad
+                draft.advanceAfter(saved)?.let { next ->
+                    selectedId = next.row.id
+                    listState.requestScrollToItem(exerciseList.indexOf(next) + 1)
+                }
             }
-        },
-        dismissButton = { TextButton(onClick = { discard = false }) { Text(stringResource(R.string.cancel)) } },
-    )
-    LazyColumn(contentPadding = BodyPadding, verticalArrangement = ItemSpacing) {
-        item {
-            PageTitle(R.string.log_workout, "${draft.workout.id}  ·  ${draft.workout.name}")
-            WorkoutDateButton(draft.date, busy) { model.changeDate(draft.session.uuid, it) }
-            SetTargetButton(target, draft.workout.targetSets(draft.date), busy) { model.changeTarget(draft.session.uuid, it) }
-            TextButton(onClick = { showWarmup = !showWarmup }) {
-                Text(stringResource(if (showWarmup) R.string.hide_instructions else R.string.instructions))
-            }
-            if (showWarmup) Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                draft.workout.warmup.forEach { Secondary(it) }
-                draft.workout.notes?.let { Secondary(it) }
-            }
+            model.acknowledgeSet(saved.id)
         }
-        items(draft.exercises, key = { it.row.id }) { entry ->
-            val slot = entry.row.plannedSlot?.let { draft.workout.slots.getOrNull(it) }
-            val previous = draft.plan.latest[entry.row.exerciseId] ?: latestSnapshot?.latest?.get(entry.row.exerciseId)
-            ExerciseCard(
-                entry, slot, previous, target, open == entry.row.id, busy, model,
-                restEndsAt = rest?.takeIf { it.sessionId == draft.session.uuid && it.entryId == entry.row.id }?.endsAtMillis,
-                toggle = {
-                    collapsed = open == entry.row.id
-                    expanded = entry.row.id
+    }
+    LaunchedEffect(busy, addedIndex) {
+        if (!busy && addedIndex != null) {
+            exerciseList.getOrNull(addedIndex)?.let {
+                selectedId = it.row.id
+                listState.requestScrollToItem(addedIndex + 1)
+            }
+            acknowledgeAddition()
+        }
+    }
+    LaunchedEffect(editing, editable) {
+        if (editing != null && editable == null) editing = null
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val editorHeight = if (maxHeight < 320.dp) maxHeight else (maxHeight * 0.74f).coerceAtMost(370.dp)
+        Column(Modifier.widthIn(max = ContentWidth).fillMaxSize()) {
+            LazyColumn(
+                state = listState, contentPadding = BodyPadding, verticalArrangement = ItemSpacing,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            ) {
+                item { WorkoutDetails(draft, busy, model) }
+                items(exerciseList, key = { it.row.id }) { entry ->
+                    ExerciseCard(
+                        entry, draft.slotFor(entry), draft.previousFor(entry, latestSnapshot), target,
+                        active = entry.row.id == selectedId, editing = editing.takeIf { entry.row.id == selectedId },
+                        busy = busy,
+                        select = {
+                            if (selectedId != entry.row.id) {
+                                focus.clearFocus()
+                                selectedId = entry.row.id
+                            }
+                        },
+                        edit = { editing = it },
+                        swap = { pick(entry.row.id) },
+                        toggleSkip = { model.skip(entry.row.id, !entry.row.skipped) },
+                    )
+                }
+                item {
+                    OutlinedButton(
+                        onClick = { pick(null) }, enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RelayIcon(R.drawable.ic_plus)
+                            Text(stringResource(R.string.add_exercise))
+                        }
+                    }
+                }
+                item {
+                    ConfirmedDeleteButton(R.string.discard_workout, R.string.discard_details, busy) {
+                        model.discard(draft.session.uuid)
+                    }
+                }
+            }
+            val rest = state.rest?.takeIf { it.sessionId == draft.session.uuid }
+            SetEditor(
+                entry = active?.takeUnless { it.row.skipped },
+                editing = editable,
+                target = target,
+                reps = reps, changeReps = { reps = it },
+                kg = kg, changeLoad = { kg = it },
+                busy = busy || saved != null, rest = rest, maxHeight = editorHeight,
+                save = { id -> model.record(id, editing, reps, kg) },
+                remove = { id, position -> model.removeSet(id, position) },
+                cancelEdit = {
+                    focus.clearFocus()
+                    editing = null
                 },
-                swap = { swapId = entry.row.id; choosing = true },
             )
         }
-        item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { swapId = null; choosing = true }, enabled = !busy) {
-                    Text(stringResource(R.string.add_exercise))
-                }
-                Button(onClick = review, enabled = !busy) { Text(stringResource(R.string.review_workout)) }
-            }
+    }
+}
+
+private fun LoggedWorkout.slotFor(entry: LoggedExercise): Slot? =
+    entry.row.plannedSlot?.let { workout.slots.getOrNull(it) }
+
+private fun LoggedWorkout.previousFor(entry: LoggedExercise, latest: Snapshot?): PreviousResult? =
+    plan.latest[entry.row.exerciseId] ?: latest?.latest?.get(entry.row.exerciseId)
+
+private fun LoggedExercise.startingLoad(draft: LoggedWorkout, latest: Snapshot?): String {
+    val planned = draft.slotFor(this)?.takeIf { it.exercise.id == row.exerciseId }?.startKg
+    val previous = draft.previousFor(this, latest)?.sets?.firstOrNull()?.takeIf { it.loadType == row.loadType }?.kg
+    return sets.lastOrNull()?.kg ?: previous ?: planned.orEmpty()
+}
+
+@Composable
+private fun WorkoutDetails(draft: LoggedWorkout, busy: Boolean, model: RelayViewModel) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .clickable(role = Role.Button) { expanded = !expanded }
+                .semantics { selected = expanded }.padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(stringResource(R.string.workout_details), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            RelayIcon(if (expanded) R.drawable.ic_expand else R.drawable.ic_chevron)
         }
-        item {
-            TextButton(onClick = { discard = true }, enabled = !busy) { Text(stringResource(R.string.discard_workout)) }
+        AnimatedVisibility(
+            expanded, enter = fadeIn(shortMotion()) + expandVertically(shortMotion()),
+            exit = fadeOut(shortMotion()) + shrinkVertically(shortMotion()),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                WorkoutDateButton(draft.date, busy) { model.changeDate(draft.session.uuid, it) }
+                SetTargetButton(draft.targetSets, draft.workout.targetSets(draft.date), busy) {
+                    model.changeTarget(draft.session.uuid, it)
+                }
+                if (draft.workout.warmup.isNotEmpty() || draft.workout.notes != null) {
+                    Text(stringResource(R.string.instructions), style = MaterialTheme.typography.titleMedium)
+                    draft.workout.warmup.forEach { Secondary(it) }
+                    draft.workout.notes?.let { Secondary(it) }
+                }
+            }
         }
     }
 }
@@ -118,191 +215,92 @@ private fun ExerciseCard(
     slot: Slot?,
     previous: PreviousResult?,
     target: Int,
-    expanded: Boolean,
+    active: Boolean,
+    editing: Int?,
     busy: Boolean,
-    model: RelayViewModel,
-    restEndsAt: Long?,
-    toggle: () -> Unit,
+    select: () -> Unit,
+    edit: (Int) -> Unit,
     swap: () -> Unit,
+    toggleSkip: () -> Unit,
 ) {
     val row = entry.row
-    var editing by rememberSaveable(row.id, row.exerciseId) { mutableStateOf<Int?>(null) }
-    val editable = entry.sets.find { it.position == editing }
-    val plannedKg = slot?.takeIf { it.exercise.id == row.exerciseId }?.startKg
-    val previousKg = previous?.sets?.firstOrNull()?.takeIf { it.loadType == row.loadType }?.kg
-    val lastSet = entry.sets.lastOrNull()
-    val initialKg = editable?.kg ?: lastSet?.kg ?: previousKg ?: plannedKg.orEmpty()
-    val count = entry.sets.size
-    var reps by rememberSaveable(row.id, row.exerciseId, count, editing) { mutableStateOf(editable?.reps?.toString().orEmpty()) }
-    var kg by rememberSaveable(row.id, row.exerciseId, count, editing) { mutableStateOf(initialKg) }
-    var confirmRemoval by rememberSaveable(row.id) { mutableStateOf(false) }
-
-    Card(
-        colors = if (expanded) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            else CardDefaults.cardColors(),
-    ) {
+    val colors = MaterialTheme.colorScheme
+    Card(colors = CardDefaults.cardColors(containerColor = if (active) colors.surfaceContainer else colors.surfaceContainerLow)) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = toggle).padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            Modifier.fillMaxWidth().heightIn(min = 60.dp)
+                .then(if (active) Modifier else Modifier.clickable(enabled = !busy, role = Role.Button, onClick = select))
+                .semantics(mergeDescendants = true) { selected = active }.padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(row.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            Text(
-                when {
-                    row.skipped -> stringResource(R.string.skipped)
-                    else -> pluralStringResource(R.plurals.set_progress, target, count, target)
-                },
-                style = MaterialTheme.typography.labelMedium,
-            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(row.name, style = MaterialTheme.typography.titleLarge)
+                val count = entry.sets.size
+                val progress = if (row.skipped) stringResource(R.string.skipped)
+                    else pluralStringResource(R.plurals.set_progress, target, count, target)
+                Text(progress, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+            }
+            RelayIcon(when {
+                active -> R.drawable.ic_expand
+                !row.skipped && entry.sets.size >= target -> R.drawable.ic_check
+                else -> R.drawable.ic_chevron
+            })
         }
-        if (expanded) Column(CardPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (slot != null) {
-                val planned = loadText(slot.exercise.loadType, slot.startKg)
-                val sets = pluralStringResource(R.plurals.set_count, target, target)
-                Secondary(stringResource(R.string.set_target, sets, slot.minReps, slot.maxReps, planned))
-                slot.superset?.let { Secondary(stringResource(R.string.superset, it)) }
-                if (slot.exercise.id != row.exerciseId) Secondary(stringResource(R.string.substituted_for, slot.exercise.name))
-            }
-            if (previous != null) {
-                Secondary(stringResource(R.string.previous_result, previous.date.toString()))
-                ResultLine(previous.sets)
-            }
-            if (!row.skipped) {
-                HorizontalDivider()
-                entry.sets.forEachIndexed { index, saved ->
-                    TextButton(
-                        onClick = { editing = saved.position },
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(stringResource(R.string.logged_set, index + 1, setText(saved.value())), Modifier.weight(1f))
-                        Text(stringResource(R.string.edit))
-                    }
-                }
-                SetFields(row, reps, { reps = it }, kg, { kg = it }, busy)
-                if (editing == null && lastSet != null) {
-                    TextButton(
-                        onClick = {
-                            reps = lastSet.reps.toString()
-                            if (row.loadType != BODYWEIGHT) kg = lastSet.kg.orEmpty()
-                        },
-                        enabled = !busy,
-                    ) {
-                        Text(stringResource(R.string.fill_from_last_set))
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val valid = (reps.toIntOrNull()?.let { it in 1..1000 } == true) &&
-                        validLoad(row.loadType, if (row.loadType == BODYWEIGHT) null else kg.trim().replace(',', '.'))
-                    Button(
-                        onClick = {
-                            model.record(row.id, editing, reps, kg)
-                            editing = null
-                        },
-                        enabled = !busy && valid,
-                    ) {
-                        Text(stringResource(if (editing != null) R.string.save_set
-                            else if (count >= target) R.string.add_extra_set else R.string.log_set))
-                    }
-                    if (editing != null) {
-                        TextButton(onClick = { confirmRemoval = true }, enabled = !busy) { Text(stringResource(R.string.remove_set)) }
-                        TextButton(onClick = { editing = null }) { Text(stringResource(R.string.cancel)) }
-                    }
-                }
-                restEndsAt?.let { RestCountdown(it) }
-            }
-            if (entry.sets.isEmpty()) Row {
-                TextButton(onClick = swap, enabled = !busy) { Text(stringResource(R.string.swap_exercise)) }
-                TextButton(onClick = { model.skip(row.id, !row.skipped) }, enabled = !busy) {
-                    Text(stringResource(if (row.skipped) R.string.resume_exercise else R.string.skip_exercise))
-                }
-            }
-        }
-    }
-    if (confirmRemoval) AlertDialog(
-        onDismissRequest = { confirmRemoval = false },
-        title = { Text(stringResource(R.string.remove_set)) },
-        confirmButton = {
-            TextButton(onClick = {
-                editing?.let { model.removeSet(row.id, it) }
-                editing = null
-                confirmRemoval = false
-            }, enabled = !busy) { Text(stringResource(R.string.remove_set)) }
-        },
-        dismissButton = { TextButton(onClick = { confirmRemoval = false }) { Text(stringResource(R.string.cancel)) } },
-    )
-}
-
-@Composable
-private fun SetFields(
-    row: ExerciseRow,
-    reps: String,
-    onReps: (String) -> Unit,
-    kg: String,
-    onLoad: (String) -> Unit,
-    busy: Boolean,
-) {
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(reps, onReps, Modifier.weight(1f), label = { Text(stringResource(R.string.reps)) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, enabled = !busy)
-        if (row.loadType != BODYWEIGHT) {
-            Column(Modifier.weight(1f)) {
-                OutlinedTextField(kg, onLoad, Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(if (row.loadType == ASSISTANCE) R.string.assist_load else R.string.load)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, enabled = !busy)
-                Row {
-                    val step = BigDecimal(STEP_KG)
-                    TextButton(onClick = { onLoad(stepLoad(kg, step.negate())) }, enabled = !busy) {
-                        Text(stringResource(R.string.load_decrease, STEP_KG))
-                    }
-                    TextButton(onClick = { onLoad(stepLoad(kg, step)) }, enabled = !busy) {
-                        Text(stringResource(R.string.load_increase, STEP_KG))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RestCountdown(endsAtMillis: Long) {
-    val remaining by produceState(endsAtMillis - System.currentTimeMillis(), endsAtMillis) {
-        while (value > 0) {
-            delay(1_000)
-            value = endsAtMillis - System.currentTimeMillis()
-        }
-    }
-    if (remaining > 0) {
-        // Round up so the display does not reach 0:00 before the rest is actually over.
-        val seconds = (remaining + 999) / 1000
-        Text(
-            stringResource(R.string.rest_remaining, "%d:%02d".format(seconds / 60, seconds % 60)),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-        )
-    }
-}
-
-@Composable
-private fun ExercisePicker(catalog: List<Exercise>, close: () -> Unit, choose: (Exercise) -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
-    val matches = catalog.filter { it.name.contains(query.trim(), ignoreCase = true) }
-    AlertDialog(
-        onDismissRequest = close,
-        title = { Text(stringResource(R.string.choose_exercise)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.find_exercise)) }, singleLine = true)
-                LazyColumn(Modifier.heightIn(max = 300.dp)) {
-                    items(matches, key = { it.id }) { exercise ->
-                        TextButton(onClick = { choose(exercise) }, modifier = Modifier.fillMaxWidth()) {
-                            Text(exercise.name, Modifier.weight(1f))
+        AnimatedVisibility(
+            active, enter = expandVertically(shortMotion()) + fadeIn(shortMotion()),
+            exit = shrinkVertically(shortMotion()) + fadeOut(shortMotion()),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ExerciseContext(slot, previous, row, target)
+                if (entry.sets.isEmpty()) {
+                    MoveExerciseActions(row.skipped, busy || !active, swap, toggleSkip)
+                } else {
+                    HorizontalDivider()
+                    entry.sets.forEachIndexed { index, saved ->
+                        TextButton(
+                            onClick = { edit(saved.position) }, enabled = active && !busy,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+                                selected = saved.position == editing
+                            },
+                        ) {
+                            Text(stringResource(R.string.logged_set, index + 1, setText(saved.value())), Modifier.weight(1f))
+                            Text(stringResource(R.string.edit))
                         }
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.cancel)) } },
-    )
+        }
+    }
+}
+
+@Composable
+private fun MoveExerciseActions(skipped: Boolean, busy: Boolean, swap: () -> Unit, toggleSkip: () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        TextButton(onClick = swap, enabled = !busy, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                RelayIcon(R.drawable.ic_swap)
+                Text(stringResource(R.string.swap_exercise))
+            }
+        }
+        TextButton(onClick = toggleSkip, enabled = !busy, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+            Text(stringResource(if (skipped) R.string.resume_exercise else R.string.skip_exercise))
+        }
+    }
+}
+
+@Composable
+private fun ExerciseContext(slot: Slot?, previous: PreviousResult?, row: ExerciseRow, target: Int) {
+    if (slot != null) {
+        val planned = loadText(slot.exercise.loadType, slot.startKg)
+        val sets = pluralStringResource(R.plurals.set_count, target, target)
+        Secondary(stringResource(R.string.set_target, sets, slot.minReps, slot.maxReps, planned))
+        slot.superset?.let { Secondary(stringResource(R.string.superset, it)) }
+        if (slot.exercise.id != row.exerciseId) Secondary(stringResource(R.string.substituted_for, slot.exercise.name))
+    }
+    if (previous != null) {
+        Secondary(stringResource(R.string.previous_result, previous.date.toString()))
+        ResultLine(previous.sets)
+    }
 }

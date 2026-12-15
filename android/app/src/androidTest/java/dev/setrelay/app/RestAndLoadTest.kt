@@ -37,6 +37,48 @@ class RestAndLoadTest {
         }
     }
 
+    @Test
+    fun repsStepFromBlankAndStayInRange() {
+        assertEquals("", stepReps("", false))
+        assertEquals("1", stepReps("", true))
+        assertEquals("1", stepReps("garbled", true))
+        assertEquals("1", stepReps("1", false))
+        assertEquals("7", stepReps("8", false))
+        assertEquals("9", stepReps("8", true))
+        assertEquals("1000", stepReps("1000", true))
+    }
+
+    @Test
+    fun progressCapsExtraSetsAndExcludesSkippedExercises() {
+        val draft = draftWith(entry(1, 4), entry(2, 0, skipped = true), entry(3, 1))
+        assertEquals(TargetProgress(4, 6), draft.targetProgress())
+        assertEquals(TargetProgress(0, 0), draftWith(entry(1, 0, skipped = true)).targetProgress())
+    }
+
+    @Test
+    fun advanceOnlyWhenACommittedNewSetMeetsTheTarget() {
+        val draft = draftWith(entry(1, 2), entry(2, 3), entry(3, 0, skipped = true), entry(4, 1))
+        val save = SavedSet("save", draft.session.uuid, 2, added = true, previousCount = 2)
+        assertEquals(4L, draft.advanceAfter(save)?.row?.id)
+        assertNull(draft.advanceAfter(save.copy(added = false)))
+        assertNull(draft.advanceAfter(save.copy(previousCount = 3)))
+        assertNull(draft.advanceAfter(save.copy(entryId = 4, previousCount = 0)))
+        val wrap = draftWith(entry(1, 1), entry(2, 3), entry(3, 3))
+        assertEquals(1L, wrap.advanceAfter(save)?.row?.id)
+        assertNull(draftWith(entry(1, 3), entry(2, 3)).advanceAfter(save))
+    }
+
+    private fun draftWith(vararg entries: LoggedExercise): LoggedWorkout {
+        val snapshot = snapshotWithRest(null)
+        val workout = snapshot.workouts.single()
+        return LoggedWorkout(SessionRow("draft", "2026-12-15", workout.id, ""), snapshot, workout, entries.toList())
+    }
+
+    private fun entry(id: Long, count: Int, skipped: Boolean = false): LoggedExercise {
+        val row = ExerciseRow(id, "draft", id.toInt(), "row", "Low Row", RESISTANCE, null, null, skipped)
+        return LoggedExercise(row, List(count) { SetRow(id, it, 8, RESISTANCE, "57.5") })
+    }
+
     private fun snapshotWithRest(rest: String?): Snapshot {
         val restField = if (rest == null) "" else "\"rest_seconds\": $rest,"
         val revision = "a".repeat(64)

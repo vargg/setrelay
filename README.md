@@ -46,15 +46,15 @@ Phones upgrading from file-based pairing need to scan once. Existing drafts and 
 
    This temporary server starts with a plan and no workout history. **Latest results** fills in after the first workout syncs. For your full exercise history, run the server against `~/notes/workoutlog` as described above.
 
-5. Turn on airplane mode and verify Wi-Fi is off. Start a workout and save one set. Open **Settings → Apps → SetRelay → Force stop**, then reopen SetRelay and check that the set is still there. Tap **Review workout** and **Finish workout**. The workout should show **Pending sync**.
+5. Turn on airplane mode and verify Wi-Fi is off. Start a workout and save one set. Open **Settings → Apps → SetRelay → Force stop**, then reopen SetRelay and tap **Resume workout** to check that the set is still there. Tap **Review**, then **Finish workout**. The workout should show **Pending sync**.
 
 6. Turn airplane mode off and reconnect to Wi-Fi. Open **Connection** and tap **Sync** twice. The phone should show **Synced** under **Workouts**, and the server should print one new YAML path under the temporary data directory. Edit the set’s reps in that YAML, sync again, and check the corrected value under **Plan → Latest results**.
 
 ## Log and sync
 
-1. Choose a workout under **Plan**. Use **Workout date** to log a previous day. You can change it before the first upload. In the workout, tap the sets-per-exercise button to change the plan’s set target for this workout. Open **Warm-up and instructions** for the session guidance.
+1. Choose a workout under **Plan**. Open **Workout details** to change the workout date or set target and to read the warm-up and instructions. You can change the workout date before its first upload.
 2. Enter reps and save each working set. The first set uses the latest downloaded load when available. An exercise can be swapped or skipped before it has recorded sets.
-3. Tap **Review workout**, then **Finish workout**. Under **Workouts**, the session shows as pending until a sync confirms it.
+3. Tap **Review**, then **Finish workout**. Under **Workouts**, the session shows its upload status.
 4. Open **Connection** and tap **Sync** while the Mac is reachable. The server prints the saved YAML path. Correct a synced set in that file while keeping `submission_sha256` intact. The next sync refreshes **Latest results**.
 
 To remove a workout before its first upload attempt, open it under **Workouts** and tap **Delete workout**. Use **Discard workout** while a workout is still in progress. If an upload was attempted, sync again to confirm what the server saved.

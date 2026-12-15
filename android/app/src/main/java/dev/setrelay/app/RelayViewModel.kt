@@ -1,6 +1,7 @@
 package dev.setrelay.app
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.annotation.MainThread
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.util.UUID
 
 internal data class RelayState(
     val local: LocalWorkouts? = null,
@@ -21,10 +23,22 @@ internal data class RelayState(
     val syncing: Boolean = false,
     val message: String? = null,
     val rest: RestTimer? = null,
+    val savedSet: SavedSet? = null,
+    val exerciseChoice: ExerciseChoice? = null,
 )
 
 // In-memory only: the rest timer is a foreground aid and is not restored after process death.
-internal data class RestTimer(val sessionId: String, val entryId: Long, val endsAtMillis: Long)
+internal data class RestTimer(val sessionId: String, val deadlineMillis: Long)
+
+internal data class SavedSet(
+    val id: String,
+    val sessionId: String,
+    val entryId: Long,
+    val added: Boolean,
+    val previousCount: Int,
+)
+
+internal data class ExerciseChoice(val sessionId: String, val addedIndex: Int?)
 
 internal class RelayViewModel(application: Application) : AndroidViewModel(application) {
     private val store = WorkoutStore(RelayDatabase.open(application))
@@ -39,26 +53,46 @@ internal class RelayViewModel(application: Application) : AndroidViewModel(appli
     fun begin(workout: Workout, date: LocalDate) = action { store.begin(workout.id, date) }
     fun changeDate(id: String, date: LocalDate) = action { store.changeDate(id, date) }
     fun changeTarget(id: String, target: Int?) = action { store.changeTarget(id, target) }
-    fun record(id: Long, position: Int?, reps: String, kg: String) = action {
-        val draft = mutable.value.local?.draft
-        store.record(id, position, reps, kg)
-        // Only a newly saved set starts rest; editing an earlier set does not.
-        val seconds = draft?.workout?.restSeconds
-        if (position == null && draft != null && seconds != null) {
-            val endsAt = System.currentTimeMillis() + seconds * 1000L
-            mutable.update { it.copy(rest = RestTimer(draft.session.uuid, id, endsAt)) }
+    fun record(id: Long, position: Int?, reps: String, kg: String) {
+        if (mutable.value.savedSet != null) return
+        action {
+            val draft = checkNotNull(mutable.value.local?.draft)
+            val entry = draft.exercises.first { it.row.id == id }
+            store.record(id, position, reps, kg)
+            // Only a newly saved set starts rest. Edits leave the current deadline alone.
+            val seconds = draft.workout.restSeconds
+            val rest = if (position == null && seconds != null) {
+                RestTimer(draft.session.uuid, SystemClock.elapsedRealtime() + seconds * 1000L)
+            } else null
+            val saved = SavedSet(UUID.randomUUID().toString(), draft.session.uuid, id, position == null, entry.sets.size)
+            mutable.update { it.copy(rest = rest ?: it.rest, savedSet = saved) }
         }
+    }
+    fun acknowledgeSet(id: String) {
+        mutable.update { if (it.savedSet?.id == id) it.copy(savedSet = null) else it }
     }
     fun removeSet(id: Long, position: Int) = action { store.removeSet(id, position) }
     fun skip(id: Long, skipped: Boolean) = action { store.skip(id, skipped) }
     fun choose(id: Long?, exercise: Exercise) = action {
+        val draft = checkNotNull(mutable.value.local?.draft)
         if (id == null) store.addExercise(exercise) else store.substitute(id, exercise)
+        val addedIndex = draft.exercises.size.takeIf { id == null }
+        mutable.update { it.copy(exerciseChoice = ExerciseChoice(draft.session.uuid, addedIndex)) }
+    }
+    fun acknowledgeExerciseChoice() {
+        mutable.update { it.copy(exerciseChoice = null) }
     }
     fun finish(id: String) = action {
         val workout = store.finish(id)
-        mutable.update { it.copy(selected = workout, message = getApplication<Application>().getString(R.string.workout_saved)) }
+        mutable.update {
+            it.copy(selected = workout, rest = null, savedSet = null,
+                message = getApplication<Application>().getString(R.string.workout_saved))
+        }
     }
-    fun discard(id: String) = action { store.discard(id) }
+    fun discard(id: String) = action {
+        store.discard(id)
+        mutable.update { it.copy(rest = null, savedSet = null) }
+    }
     fun deletePending(id: String) = action {
         store.deletePending(id)
         mutable.update { it.copy(selected = null, message = getApplication<Application>().getString(R.string.workout_deleted)) }
@@ -96,7 +130,8 @@ internal class RelayViewModel(application: Application) : AndroidViewModel(appli
     fun reset() = action {
         withContext(Dispatchers.IO) { sync.clearConnection() }
         store.reset()
-        mutable.update { it.copy(selected = null, rest = null, message = getApplication<Application>().getString(R.string.app_reset)) }
+        mutable.update { it.copy(selected = null, rest = null, savedSet = null,
+            message = getApplication<Application>().getString(R.string.app_reset)) }
     }
 
     fun sync() = action(syncing = true) {

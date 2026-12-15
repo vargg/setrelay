@@ -1,6 +1,7 @@
 package dev.setrelay.app
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -21,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -32,7 +34,7 @@ import java.time.format.FormatStyle
 internal fun WorkoutDateButton(date: LocalDate, busy: Boolean, change: (LocalDate) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     val label = date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
-    TextButton(onClick = { open = true }, enabled = !busy) {
+    TextButton(onClick = { open = true }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
         Text(stringResource(R.string.workout_date, label))
     }
     if (open) {
@@ -61,7 +63,7 @@ internal fun WorkoutDateButton(date: LocalDate, busy: Boolean, change: (LocalDat
 @Composable
 internal fun SetTargetButton(target: Int, planDefault: Int, busy: Boolean, change: (Int?) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
-    TextButton(onClick = { open = true }, enabled = !busy) {
+    TextButton(onClick = { open = true }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
         Text(pluralStringResource(R.plurals.sets_each, target, target))
     }
     if (open) {
