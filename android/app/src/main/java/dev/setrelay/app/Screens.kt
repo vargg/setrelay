@@ -23,7 +23,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -43,14 +43,17 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import java.math.BigDecimal
 import java.text.DateFormat
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun Secondary(text: String) {
@@ -58,7 +61,7 @@ internal fun Secondary(text: String) {
 }
 
 @Composable
-private fun ScreenList(modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) {
+internal fun ScreenList(modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             Modifier.widthIn(max = ContentWidth).fillMaxSize(),
@@ -68,11 +71,8 @@ private fun ScreenList(modifier: Modifier = Modifier, content: LazyListScope.() 
 }
 
 @Composable
-private fun Panel(
-    container: Color = MaterialTheme.colorScheme.surfaceContainerLow,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Card(colors = CardDefaults.cardColors(containerColor = container)) {
+internal fun Panel(content: @Composable ColumnScope.() -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(CardPadding, verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
 }
@@ -96,20 +96,23 @@ internal fun PlanScreen(
     draft: LoggedWorkout?,
     busy: Boolean,
     paired: Boolean,
-    begin: (Workout, LocalDate) -> Unit,
+    preview: (Workout) -> Unit,
     resume: () -> Unit,
-    showLatest: () -> Unit,
-    showConnection: () -> Unit,
+    showSync: () -> Unit,
 ) {
-    var dateOverride by rememberSaveable { mutableStateOf<String?>(null) }
-    val date = dateOverride?.let(LocalDate::parse) ?: LocalDate.now()
+    val today = LocalDate.now()
+    val completed = remember(history, today) {
+        history.filter { it.date == today.toString() }.map { it.workoutId }.toSet()
+    }
+    val repeatedNames = remember(snapshot) {
+        snapshot?.workouts.orEmpty().groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
+    }
     ScreenList {
         if (draft != null) item {
-            Panel(MaterialTheme.colorScheme.primaryContainer) {
+            Panel {
                 RelayStatus(DRAFT)
                 Text(draft.workout.name, style = MaterialTheme.typography.headlineSmall)
-                Secondary(stringResource(R.string.finish_or_discard_draft))
-                PrimaryAction(stringResource(R.string.resume_workout), action = resume)
+                PrimaryAction(stringResource(R.string.resume_workout), enabled = !busy, action = resume)
             }
         }
         if (snapshot == null) item {
@@ -117,100 +120,142 @@ internal fun PlanScreen(
                 R.drawable.ic_plan,
                 if (paired) R.string.plan_not_downloaded else R.string.no_plan_title,
                 if (paired) R.string.sync_to_load_plan else R.string.no_plan,
-                R.string.open_connection,
-                showConnection,
+                if (paired) R.string.open_sync else R.string.pair_server,
+                showSync,
             )
         } else {
-            item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(Modifier.weight(1f)) { WorkoutDateButton(date, busy) { dateOverride = it.toString() } }
-                    TextButton(
-                        onClick = showLatest, modifier = Modifier.weight(1f).heightIn(min = ControlHeight),
-                    ) { Text(stringResource(R.string.latest_results)) }
-                }
-            }
-            val weekday = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
             items(snapshot.workouts, key = { it.id }) { workout ->
-                val performed = history.any { it.date == date.toString() && it.workoutId == workout.id }
-                PlanWorkoutCard(workout, date, workout.weekday == weekday && !performed, !busy && draft == null) {
-                    begin(workout, date)
+                val suggested = workout.scheduledDay() == today.dayOfWeek && workout.id !in completed
+                ListCard(
+                    workout.name, onClick = { preview(workout) }, highlighted = suggested,
+                ) {
+                    if (workout.name in repeatedNames) {
+                        Secondary(stringResource(R.string.suggested_weekday, workout.localizedWeekday()))
+                        Secondary(workout.slots.map { it.exercise.name }.distinct().take(3).joinToString(" · "))
+                    }
+                    if (suggested) Secondary(stringResource(R.string.scheduled))
                 }
             }
         }
     }
 }
 
+private fun Workout.scheduledDay(): DayOfWeek = DayOfWeek.valueOf(weekday.uppercase(Locale.ROOT))
+
+private fun Workout.localizedWeekday(): String =
+    scheduledDay().getDisplayName(TextStyle.FULL, Locale.getDefault())
+
 @Composable
-private fun PlanWorkoutCard(workout: Workout, date: LocalDate, scheduled: Boolean, enabled: Boolean, begin: () -> Unit) {
+internal fun WorkoutPreview(
+    workout: Workout,
+    duplicatedName: Boolean,
+    hasDraft: Boolean,
+    busy: Boolean,
+    begin: (LocalDate) -> Unit,
+    resume: () -> Unit,
+) {
+    var dateOverride by rememberSaveable(workout.id) { mutableStateOf<String?>(null) }
+    val date = dateOverride?.let(LocalDate::parse) ?: LocalDate.now()
+    val weekday = workout.localizedWeekday()
+    val showWeekday = !workout.name.equals(weekday, ignoreCase = true)
+    val showMetadata = showWeekday || duplicatedName || workout.optional || !hasDraft ||
+        workout.warmup.isNotEmpty() || workout.notes != null
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        ScreenList(Modifier.weight(1f)) {
+            if (showMetadata) item {
+                Panel {
+                    if (showWeekday) Secondary(stringResource(R.string.suggested_weekday, weekday))
+                    if (duplicatedName) Secondary(stringResource(R.string.workout_id_label, workout.id))
+                    if (workout.optional) Secondary(stringResource(R.string.optional_label))
+                    if (!hasDraft) {
+                        Text(stringResource(R.string.workout_date_label, formatWorkoutDate(date)))
+                        WorkoutDateButton(date, busy, chooseAnotherDate = true) { dateOverride = it.toString() }
+                    }
+                    WorkoutInstructions(workout)
+                }
+            }
+            items(workout.slots) { slot ->
+                Panel {
+                    Text(slot.exercise.name, style = MaterialTheme.typography.titleLarge)
+                    PlannedSetDetails(slot, workout.targetSets(date))
+                }
+            }
+        }
+        ScreenAction(
+            stringResource(if (hasDraft) R.string.resume_workout else R.string.start_workout),
+            enabled = !busy,
+        ) {
+            if (hasDraft) resume() else begin(dateOverride?.let(LocalDate::parse) ?: LocalDate.now())
+        }
+    }
+}
+
+@Composable
+internal fun ScreenAction(label: String, enabled: Boolean, action: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surface) {
+        Box(Modifier.widthIn(max = ContentWidth).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+            PrimaryAction(label, enabled, action)
+        }
+    }
+}
+
+@Composable
+internal fun ListCard(
+    title: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    highlighted: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit = {},
+) {
     val colors = MaterialTheme.colorScheme
-    val container = if (scheduled) colors.primaryContainer else colors.surfaceContainerLow
-    var expanded by rememberSaveable(workout.id, date) { mutableStateOf(false) }
-    val disclosureState = stringResource(if (expanded) R.string.expanded else R.string.collapsed)
     Card(
+        onClick = onClick, modifier = modifier, enabled = enabled,
         colors = CardDefaults.cardColors(
-            containerColor = container,
-            contentColor = colors.onSurface,
+            containerColor = if (highlighted) colors.primaryContainer else colors.surfaceContainerLow,
         ),
     ) {
-        Column(CardPadding, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            if (scheduled) StatusLabel(R.string.scheduled, colors.surfaceContainerLowest, colors.onSurface)
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = ControlHeight)
-                    .clickable(role = Role.Button) { expanded = !expanded }
-                    .semantics(mergeDescendants = true) {
-                        stateDescription = disclosureState
-                    },
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(R.string.plan_workout_name, workout.id, workout.name),
-                    Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall,
-                )
-                RelayIcon(if (expanded) R.drawable.ic_collapse else R.drawable.ic_expand)
+        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(title, style = MaterialTheme.typography.titleLarge)
+                content()
             }
-            val exercises = pluralStringResource(R.plurals.exercise_count, workout.slots.size, workout.slots.size)
-            val target = workout.targetSets(date)
-            val details = if (workout.optional) stringResource(R.string.optional_label)
-                else pluralStringResource(R.plurals.sets_each, target, target)
-            Secondary(stringResource(R.string.workout_metadata, exercises, details))
-            val visibleSlots = workout.slots.take(if (expanded) workout.slots.size else 3)
-            Secondary(visibleSlots.joinToString(" · ") { it.exercise.name })
-            if (!expanded && workout.slots.size > visibleSlots.size) {
-                Secondary(stringResource(R.string.more_exercises, workout.slots.size - visibleSlots.size))
-            }
-            if (scheduled) {
-                PrimaryAction(stringResource(R.string.start_workout), enabled = enabled, action = begin)
-            } else {
-                OutlinedButton(
-                    onClick = begin, enabled = enabled,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = ControlHeight),
-                    shape = MaterialTheme.shapes.medium,
-                ) { Text(stringResource(R.string.start_workout)) }
-            }
+            RelayIcon(R.drawable.ic_chevron)
         }
     }
 }
 
 @Composable
-internal fun LatestScreen(snapshot: Snapshot) {
+internal fun PreviousSetsScreen(snapshot: Snapshot?, showSync: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val results = remember(snapshot, query) {
-        snapshot.catalog.filter { it.id in snapshot.latest && it.name.contains(query.trim(), ignoreCase = true) }
+        if (snapshot == null) emptyList() else snapshot.catalog.filter {
+            it.id in snapshot.latest && it.name.contains(query.trim(), ignoreCase = true)
+        }
     }
     ScreenList {
-        item { Secondary(stringResource(R.string.latest_results_description)) }
-        if (snapshot.latest.isEmpty()) {
-            item { Panel { Secondary(stringResource(R.string.no_synced_results)) } }
-        } else {
-            item { ExerciseSearch(query, { query = it }) }
-            if (results.isEmpty()) item { Panel { Secondary(stringResource(R.string.no_results)) } }
-        }
-        items(results, key = { it.id }) { exercise ->
-            val result = snapshot.latest.getValue(exercise.id)
-            Panel {
-                Text(exercise.name, style = MaterialTheme.typography.titleLarge)
-                Secondary(formatWorkoutDate(result.date))
-                SetList(result.sets)
+        when {
+            snapshot == null -> item {
+                Panel {
+                    Secondary(stringResource(R.string.no_downloaded_results))
+                    PrimaryAction(stringResource(R.string.open_sync), action = showSync)
+                }
+            }
+            snapshot.latest.isEmpty() -> item { Panel { Secondary(stringResource(R.string.empty_previous_sets)) } }
+            else -> {
+                item { Secondary(stringResource(R.string.previous_sets_description)) }
+                item { ExerciseSearch(query, { query = it }) }
+                if (results.isEmpty()) item { Panel { Secondary(stringResource(R.string.no_results)) } }
+                items(results, key = { it.id }) { exercise ->
+                    val result = snapshot.latest.getValue(exercise.id)
+                    Panel {
+                        Text(exercise.name, style = MaterialTheme.typography.titleLarge)
+                        Secondary(formatWorkoutDate(result.date))
+                        SetList(result.sets)
+                    }
+                }
             }
         }
     }
@@ -258,24 +303,16 @@ private fun ExerciseSearch(query: String, change: (String) -> Unit, enabled: Boo
 }
 
 @Composable
-internal fun ConnectionScreen(
+internal fun SyncScreen(
     connection: Connection,
     busy: Boolean,
-    syncing: Boolean,
-    pendingCount: Int,
+    active: ConnectionAction?,
+    pendingCount: Int?,
     error: ConnectionError?,
-    save: (String, String) -> Unit,
+    editAddress: () -> Unit,
     sync: () -> Unit,
     scan: () -> Unit,
-    reset: () -> Unit,
-    dismissError: () -> Unit,
 ) {
-    var host by rememberSaveable(connection.host) { mutableStateOf(connection.host) }
-    var port by rememberSaveable(connection.port) { mutableStateOf(connection.port.toString()) }
-    val addressSaved = host.trim().removeSurrounding("[", "]").equals(connection.host, ignoreCase = true) &&
-        port.trim().toIntOrNull() == connection.port
-    val pending = if (pendingCount == 0) stringResource(R.string.no_pending_workouts)
-        else pluralStringResource(R.plurals.pending_workouts, pendingCount, pendingCount)
     ScreenList {
         item {
             Panel {
@@ -285,34 +322,53 @@ internal fun ConnectionScreen(
                     colors.secondaryContainer, colors.onSecondaryContainer,
                 )
                 if (connection.paired) {
+                    val host = if (':' in connection.host) "[${connection.host}]" else connection.host
+                    Secondary(stringResource(R.string.server_endpoint, "$host:${connection.port}"))
                     val lastSync = connection.lastSyncMillis?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
                     Secondary(if (lastSync == null) stringResource(R.string.never_synced) else stringResource(R.string.last_sync, lastSync))
-                    Secondary(pending)
-                    if (!addressSaved) Secondary(stringResource(R.string.save_before_sync))
-                    if (error != null && error.action != ConnectionAction.ADDRESS) {
-                        ErrorMessage(error.message)
-                    }
-                    if (syncing) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    PrimaryAction(
-                        stringResource(when {
-                            syncing -> R.string.syncing
-                            error?.action == ConnectionAction.SYNC -> R.string.retry_sync
-                            else -> R.string.sync
-                        }),
-                        enabled = addressSaved && !busy, action = sync,
-                    )
                 } else {
                     Secondary(stringResource(R.string.connection_instructions))
-                    if (pendingCount > 0) Secondary(pending)
-                    if (error != null) ErrorMessage(error.message)
-                    if (syncing) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    PrimaryAction(stringResource(R.string.scan_qr), enabled = !busy, action = scan)
                 }
+                if (pendingCount != null && (connection.paired || pendingCount > 0)) {
+                    Secondary(if (pendingCount == 0) stringResource(R.string.no_pending_workouts)
+                        else pluralStringResource(R.plurals.pending_workouts, pendingCount, pendingCount))
+                }
+                if (error != null && error.action != ConnectionAction.ADDRESS) ErrorMessage(error.message)
+                if (active == ConnectionAction.PAIR || active == ConnectionAction.SYNC) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+                val action = when {
+                    active == ConnectionAction.PAIR -> R.string.pairing
+                    active == ConnectionAction.SYNC -> R.string.syncing
+                    error?.action == ConnectionAction.SYNC -> R.string.retry_sync
+                    connection.paired -> R.string.sync
+                    else -> R.string.scan_qr
+                }
+                PrimaryAction(stringResource(action), enabled = !busy, action = if (connection.paired) sync else scan)
             }
         }
-        if (connection.paired) item {
+        if (connection.paired) {
+            item { ListCard(stringResource(R.string.edit_address), editAddress, enabled = !busy) }
+            item { ListCard(stringResource(R.string.scan_pairing_code), scan, enabled = !busy) }
+        }
+    }
+}
+
+@Composable
+internal fun ServerAddressScreen(
+    connection: Connection,
+    busy: Boolean,
+    error: ConnectionError?,
+    save: (String, String) -> Unit,
+    dismissError: () -> Unit,
+) {
+    var host by rememberSaveable(connection.host) { mutableStateOf(connection.host) }
+    var port by rememberSaveable(connection.port) { mutableStateOf(connection.port.toString()) }
+    val unchanged = host.trim().removeSurrounding("[", "]").equals(connection.host, ignoreCase = true) &&
+        port.trim().toIntOrNull() == connection.port
+    ScreenList {
+        item {
             Panel {
-                Text(stringResource(R.string.server_address), style = MaterialTheme.typography.titleLarge)
                 if (error?.action == ConnectionAction.ADDRESS) ErrorMessage(error.message)
                 OutlinedTextField(
                     host, { host = it; dismissError() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.host)) },
@@ -322,37 +378,95 @@ internal fun ConnectionScreen(
                     port, { port = it; dismissError() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.port)) },
                     enabled = !busy, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 )
-                OutlinedButton(
-                    onClick = { save(host, port) }, enabled = !addressSaved && !busy,
-                    modifier = Modifier.heightIn(min = ControlHeight),
-                ) { Text(stringResource(R.string.save_address)) }
-                TextButton(onClick = scan, enabled = !busy, modifier = Modifier.heightIn(min = ControlHeight)) {
-                    Text(stringResource(R.string.scan_qr))
-                }
+                PrimaryAction(stringResource(R.string.save_address), enabled = !unchanged && !busy) { save(host, port) }
             }
         }
-        item { ConfirmedDeleteButton(R.string.reset_app, R.string.reset_app_details, busy, reset) }
     }
 }
 
 @Composable
-internal fun HistoryScreen(history: List<SessionRow>, busy: Boolean, open: (String) -> Unit, showPlan: () -> Unit) {
+internal fun SettingsScreen(
+    increment: BigDecimal,
+    busy: Boolean,
+    saveIncrement: (BigDecimal) -> Unit,
+    reset: () -> Unit,
+) {
+    var editing by rememberSaveable { mutableStateOf(false) }
+    val displayed = formatLoadIncrement(increment)
     ScreenList {
+        item {
+            ListCard(stringResource(R.string.load_increment_value, displayed), { editing = true }, enabled = !busy)
+        }
+        item {
+            Panel {
+                Text(stringResource(R.string.phone_data), style = MaterialTheme.typography.titleLarge)
+                ConfirmedDeleteButton(R.string.reset_app, R.string.reset_app_details, busy, reset)
+            }
+        }
+    }
+    if (editing) {
+        var input by rememberSaveable { mutableStateOf(displayed) }
+        val parsed = parseLoadIncrement(input)
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text(stringResource(R.string.load_increment)) },
+            text = {
+                OutlinedTextField(
+                    input, { input = it }, label = { Text(stringResource(R.string.load)) },
+                    supportingText = {
+                        Text(stringResource(if (parsed == null) R.string.invalid_load_increment else R.string.load_increment_hint))
+                    },
+                    isError = parsed == null, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    parsed?.let(saveIncrement)
+                    editing = false
+                }, enabled = parsed != null && !busy) { Text(stringResource(R.string.save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editing = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+}
+
+@Composable
+internal fun HistoryScreen(
+    history: List<SessionRow>,
+    busy: Boolean,
+    open: (String) -> Unit,
+    showPlan: () -> Unit,
+    showPrevious: () -> Unit,
+) {
+    val names by produceState<Map<String, String>?>(null, history) {
+        value = withContext(Dispatchers.Default) {
+            val namesBySnapshot = mutableMapOf<String, Map<String, String>>()
+            buildMap {
+                for (session in history) {
+                    val workoutNames = namesBySnapshot.getOrPut(session.snapshot) {
+                        runCatching { Snapshot.read(session.snapshot).workouts.associate { it.id to it.name } }
+                            .getOrDefault(emptyMap())
+                    }
+                    workoutNames[session.workoutId]?.let { put(session.uuid, it) }
+                }
+            }
+        }
+    }
+    ScreenList {
+        item { ListCard(stringResource(R.string.previous_sets), showPrevious) }
         if (history.isEmpty()) item {
             EmptyPanel(R.drawable.ic_history, R.string.no_workouts_title, R.string.no_workouts, R.string.view_plan, showPlan)
-        }
-        items(history, key = { it.uuid }) { workout ->
-            Card(
-                onClick = { open(workout.uuid) }, enabled = !busy,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            ) {
-                Row(CardPadding, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(stringResource(R.string.workout_id, workout.workoutId), style = MaterialTheme.typography.titleLarge)
-                        Secondary(formatWorkoutDate(LocalDate.parse(workout.date)))
-                        RelayStatus(workout.state)
-                    }
-                    RelayIcon(R.drawable.ic_chevron)
+        } else if (names == null) item {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        } else {
+            items(history, key = { it.uuid }) { workout ->
+                ListCard(names?.get(workout.uuid) ?: stringResource(R.string.workout_id, workout.workoutId),
+                    { open(workout.uuid) }, enabled = !busy) {
+                    Secondary(formatWorkoutDate(LocalDate.parse(workout.date)))
+                    RelayStatus(workout.state)
                 }
             }
         }
@@ -419,7 +533,7 @@ internal fun ReviewWorkout(
                 Panel {
                     Text(record.workout.name, style = MaterialTheme.typography.headlineMedium)
                     if (changeDate == null) Secondary(formatWorkoutDate(record.date))
-                    else WorkoutDateButton(record.date, busy, changeDate)
+                    else WorkoutDateButton(record.date, busy, change = changeDate)
                     if (!draft) RelayStatus(record.session.state)
                     if (record.session.state == CONFLICT) Text(stringResource(R.string.conflict_details))
                     if (record.session.state == FROZEN) Secondary(stringResource(R.string.unconfirmed_upload))
@@ -444,11 +558,7 @@ internal fun ReviewWorkout(
                 ConfirmedDeleteButton(R.string.delete_workout, R.string.delete_workout_details, busy, delete)
             }
         }
-        if (draft) Surface(color = MaterialTheme.colorScheme.surface) {
-            Box(Modifier.widthIn(max = ContentWidth).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-                PrimaryAction(stringResource(R.string.finish_workout), !busy && recorded.isNotEmpty(), finish)
-            }
-        }
+        if (draft) ScreenAction(stringResource(R.string.finish_workout), !busy && recorded.isNotEmpty(), finish)
     }
 }
 

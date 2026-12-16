@@ -1,7 +1,9 @@
 package dev.setrelay.app
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -23,6 +25,8 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import java.math.BigDecimal
+import java.text.DecimalFormatSymbols
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -32,13 +36,24 @@ import java.time.format.FormatStyle
 internal fun formatWorkoutDate(date: LocalDate): String =
     date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
 
+internal fun formatLoadIncrement(increment: BigDecimal): String {
+    val decimal = DecimalFormatSymbols.getInstance().decimalSeparator
+    val plain = increment.toPlainString()
+    return if (decimal == ',') plain.replace('.', ',') else plain
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun WorkoutDateButton(date: LocalDate, busy: Boolean, change: (LocalDate) -> Unit) {
+internal fun WorkoutDateButton(
+    date: LocalDate,
+    busy: Boolean,
+    chooseAnotherDate: Boolean = false,
+    change: (LocalDate) -> Unit,
+) {
     var open by rememberSaveable { mutableStateOf(false) }
     val label = formatWorkoutDate(date)
     TextButton(onClick = { open = true }, enabled = !busy, modifier = Modifier.heightIn(min = ControlHeight)) {
-        Text(stringResource(R.string.workout_date, label))
+        Text(if (chooseAnotherDate) stringResource(R.string.log_another_date) else stringResource(R.string.workout_date, label))
     }
     if (open) {
         val state = rememberDatePickerState(
@@ -58,7 +73,12 @@ internal fun WorkoutDateButton(date: LocalDate, busy: Boolean, change: (LocalDat
             },
             dismissButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.cancel)) } },
         ) {
-            DatePicker(state, Modifier.verticalScroll(rememberScrollState()))
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Box(Modifier.padding(start = 24.dp, top = 16.dp, end = 24.dp)) {
+                    Secondary(stringResource(R.string.workout_date_help))
+                }
+                DatePicker(state)
+            }
         }
     }
 }

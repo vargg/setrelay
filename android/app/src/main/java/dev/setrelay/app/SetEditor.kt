@@ -9,14 +9,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -40,9 +43,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -50,11 +53,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import java.math.BigDecimal
 
-private val LoadStep = BigDecimal(STEP_KG)
-
 @Composable
 internal fun SetEditor(
-    entry: LoggedExercise?,
+    entry: LoggedExercise,
     slot: Slot?,
     previous: PreviousResult?,
     editing: SetRow?,
@@ -65,73 +66,113 @@ internal fun SetEditor(
     changeLoad: (String) -> Unit,
     busy: Boolean,
     rest: RestTimer?,
-    maxHeight: Dp,
+    increment: BigDecimal,
     save: (Long) -> Unit,
     remove: (Long, Int) -> Unit,
     cancelEdit: () -> Unit,
+    edit: (Int) -> Unit = {},
+    swap: () -> Unit = {},
+    toggleSkip: () -> Unit = {},
 ) {
-    if (entry == null && rest == null) return
-    val colors = MaterialTheme.colorScheme
-    val row = entry?.row
-    val last = entry?.sets?.lastOrNull()
-    val bodyweight = row?.loadType == BODYWEIGHT
+    val row = entry.row
+    val last = entry.sets.lastOrNull()
+    val bodyweight = row.loadType == BODYWEIGHT
     val validReps = (reps.toIntOrNull() ?: 0) in 1..1000
-    val validKg = row != null && validLoad(row.loadType, if (bodyweight) null else kg.trim().replace(',', '.'))
-    Surface(
-        color = colors.surfaceContainer,
-        shape = MaterialTheme.shapes.extraLarge,
-        tonalElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-    ) {
-        Column(
-            Modifier.heightIn(max = maxHeight).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (rest != null) RestBar(rest)
-            if (entry != null && row != null) {
-                Column(
-                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(row.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        val context = if (editing == null) stringResource(R.string.set_number, entry.sets.size + 1)
-                            else stringResource(R.string.editing_set, entry.sets.indexOf(editing) + 1)
-                        Text(context, style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
-                    }
-                    ExerciseContext(slot, previous, row, target)
-                    SetSteppers(row, reps, changeReps, validReps, kg, changeLoad, validKg, busy)
-                    if (editing != null) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            ConfirmedDeleteButton(R.string.remove_set, R.string.remove_set_details, busy) {
-                                remove(row.id, editing.position)
-                            }
-                            TextButton(onClick = cancelEdit, enabled = !busy, modifier = Modifier.heightIn(min = ControlHeight)) {
-                                Text(stringResource(R.string.cancel))
-                            }
+    val validKg = validLoad(row.loadType, if (bodyweight) null else kg.trim().replace(',', '.'))
+    val context = when {
+        row.skipped -> stringResource(R.string.skipped)
+        editing != null -> stringResource(R.string.editing_set, entry.sets.indexOf(editing) + 1)
+        entry.sets.size >= target -> stringResource(R.string.extra_set_number, entry.sets.size + 1)
+        else -> stringResource(R.string.set_number, entry.sets.size + 1)
+    }
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        ScreenList(Modifier.weight(1f)) {
+            item {
+                Panel {
+                    Text(row.name, style = MaterialTheme.typography.headlineSmall)
+                    Secondary(context)
+                    if (slot != null) {
+                        PlannedSetDetails(slot, target)
+                        if (slot.exercise.id != row.exerciseId) {
+                            Secondary(stringResource(R.string.substituted_for, slot.exercise.name))
                         }
-                    } else if (last != null) {
-                        TextButton(
-                            onClick = { changeReps(last.reps.toString()); if (!bodyweight) changeLoad(last.kg.orEmpty()) },
-                            enabled = !busy,
-                            modifier = Modifier.heightIn(min = ControlHeight).align(Alignment.End),
-                        ) {
-                            Text(stringResource(R.string.fill_from_last_set))
+                    }
+                    if (row.skipped) {
+                        PrimaryAction(stringResource(R.string.resume_exercise), enabled = !busy, action = toggleSkip)
+                        TextButton(onClick = swap, enabled = !busy) { Text(stringResource(R.string.swap_exercise)) }
+                    } else {
+                        SetSteppers(row, reps, changeReps, validReps, kg, changeLoad, validKg, busy, increment)
+                        when {
+                            editing != null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ConfirmedDeleteButton(R.string.remove_set, R.string.remove_set_details, busy) {
+                                    remove(row.id, editing.position)
+                                }
+                                TextButton(onClick = cancelEdit, enabled = !busy) { Text(stringResource(R.string.cancel)) }
+                            }
+                            last != null -> TextButton(
+                                onClick = { changeReps(last.reps.toString()); if (!bodyweight) changeLoad(last.kg.orEmpty()) },
+                                enabled = !busy,
+                            ) { Text(stringResource(R.string.fill_from_last_set)) }
+                            else -> ExerciseOptions(busy, swap, toggleSkip)
                         }
                     }
                 }
-                val label = when {
-                    editing != null -> R.string.save_set
-                    entry.sets.size >= target -> R.string.add_extra_set
-                    else -> R.string.log_set
-                }
-                PrimaryAction(stringResource(label), enabled = !busy && validReps && validKg) { save(row.id) }
             }
+            if (previous != null) item {
+                Panel {
+                    Secondary(stringResource(R.string.previous_result, formatWorkoutDate(previous.date)))
+                    ResultLine(previous.sets)
+                }
+            }
+            if (entry.sets.isNotEmpty()) {
+                item { Text(stringResource(R.string.saved_sets), style = MaterialTheme.typography.titleMedium) }
+                itemsIndexed(entry.sets, key = { _, set -> set.position }) { index, set ->
+                    TextButton(
+                        onClick = { edit(set.position) }, enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = ControlHeight).semantics {
+                            selected = editing?.position == set.position
+                        },
+                    ) {
+                        Text(stringResource(R.string.logged_set, index + 1, setText(set.value())), Modifier.weight(1f))
+                        Text(stringResource(R.string.edit))
+                    }
+                }
+            }
+        }
+        if (!row.skipped || rest != null) Surface(color = MaterialTheme.colorScheme.surface) {
+            Column(
+                Modifier.widthIn(max = ContentWidth).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (rest != null) RestBar(rest)
+                if (!row.skipped) {
+                    val label = when {
+                        editing != null -> R.string.save_set
+                        entry.sets.size >= target -> R.string.add_extra_set
+                        else -> R.string.log_set
+                    }
+                    PrimaryAction(
+                        stringResource(label), enabled = !busy && validReps && validKg &&
+                            (editing != null || entry.sets.size < 200),
+                    ) { save(row.id) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExerciseOptions(busy: Boolean, swap: () -> Unit, skip: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }, enabled = !busy) { Text(stringResource(R.string.exercise_options)) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.swap_exercise)) },
+                leadingIcon = { RelayIcon(R.drawable.ic_swap) },
+                onClick = { open = false; swap() },
+            )
+            DropdownMenuItem(text = { Text(stringResource(R.string.skip_exercise)) }, onClick = { open = false; skip() })
         }
     }
 }
@@ -146,6 +187,7 @@ private fun SetSteppers(
     changeLoad: (String) -> Unit,
     validKg: Boolean,
     busy: Boolean,
+    increment: BigDecimal,
 ) {
     val hasLoad = row.loadType != BODYWEIGHT
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -164,17 +206,18 @@ private fun SetSteppers(
         }
         val loadControl: @Composable (Modifier) -> Unit = { modifier ->
             val assisted = row.loadType == ASSISTANCE
-            val lower = stepLoad(kg, LoadStep.negate())
-            val higher = stepLoad(kg, LoadStep)
+            val lower = stepLoad(kg, increment.negate())
+            val higher = stepLoad(kg, increment)
+            val step = formatLoadIncrement(increment)
             NumberStepper(
                 label = stringResource(if (assisted) R.string.assist_load else R.string.load),
                 value = kg, onChange = changeLoad, decimal = true,
-                decreaseLabel = stringResource(if (assisted) R.string.assistance_decrease else R.string.load_decrease, STEP_KG),
-                increaseLabel = stringResource(if (assisted) R.string.assistance_increase else R.string.load_increase, STEP_KG),
+                decreaseLabel = stringResource(if (assisted) R.string.assistance_decrease else R.string.load_decrease, step),
+                increaseLabel = stringResource(if (assisted) R.string.assistance_increase else R.string.load_increase, step),
                 decrease = { changeLoad(lower) }, increase = { changeLoad(higher) },
                 canDecrease = kg != lower, canIncrease = kg != higher,
                 busy = busy, errorMessage = stringResource(R.string.invalid_load).takeIf { kg.isNotEmpty() && !validKg },
-                modifier = modifier,
+                modifier = modifier, supportingText = stringResource(R.string.load_step_value, step),
             )
         }
         if (sideBySide) {
@@ -206,6 +249,7 @@ private fun NumberStepper(
     busy: Boolean,
     errorMessage: String?,
     modifier: Modifier,
+    supportingText: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     var focused by remember { mutableStateOf(false) }
@@ -258,6 +302,7 @@ private fun NumberStepper(
                 shape = MaterialTheme.shapes.small,
             ) { RelayIcon(R.drawable.ic_plus, increaseLabel) }
         }
+        supportingText?.let { Secondary(it) }
         if (errorMessage != null) Text(
             errorMessage, Modifier.clearAndSetSemantics { },
             color = colors.error, style = MaterialTheme.typography.labelSmall,
@@ -266,7 +311,7 @@ private fun NumberStepper(
 }
 
 @Composable
-private fun RestBar(rest: RestTimer) {
+internal fun RestBar(rest: RestTimer) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val seconds by produceState(remainingSeconds(rest), rest, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {

@@ -174,7 +174,7 @@ func writePairingQR(out io.Writer, code pairingCode, expires time.Time) error {
 		return err
 	}
 	var display strings.Builder
-	fmt.Fprintf(&display, "Scan in SetRelay → Connection by %s\nServer address: %s\n\n", expires.Format(time.Kitchen), code.Address)
+	fmt.Fprintf(&display, "Scan in SetRelay → Sync by %s\nServer address: %s\n\n", expires.Format(time.Kitchen), code.Address)
 	bitmap := qr.Bitmap()
 	for y := 0; y < len(bitmap); y += 2 {
 		for x, upper := range bitmap[y] {

@@ -48,23 +48,23 @@ private val LightColors = lightColorScheme(
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFFA9D598), onPrimary = Color(0xFF193616),
-    primaryContainer = Color(0xFF2A5023), onPrimaryContainer = Color(0xFFDBF2D3),
-    secondary = Color(0xFFBACEB3), onSecondary = Color(0xFF273923),
-    secondaryContainer = Color(0xFF384936), onSecondaryContainer = Color(0xFFDDEBDC),
+    primary = Color(0xFFE6E6E6), onPrimary = Color(0xFF141414),
+    primaryContainer = Color(0xFF3D3D3D), onPrimaryContainer = Color(0xFFF4F4F4),
+    secondary = Color(0xFFC7C7C7), onSecondary = Color(0xFF242424),
+    secondaryContainer = Color(0xFF333333), onSecondaryContainer = Color(0xFFE6E6E6),
     tertiary = Color(0xFFE6C77D), onTertiary = Color(0xFF3E2D05),
     tertiaryContainer = Color(0xFF4E3D14), onTertiaryContainer = Color(0xFFF7E3AE),
-    background = Color(0xFF151914), onBackground = Color(0xFFE6EDE0),
-    surface = Color(0xFF151914), onSurface = Color(0xFFE6EDE0),
-    surfaceVariant = Color(0xFF313A2E), onSurfaceVariant = Color(0xFFC5D0C1),
-    surfaceContainerLowest = Color(0xFF10150F),
-    surfaceContainerLow = Color(0xFF1C241B),
-    surfaceContainer = Color(0xFF242D22),
-    surfaceContainerHigh = Color(0xFF2C372A),
-    surfaceContainerHighest = Color(0xFF354131),
-    outline = Color(0xFF8E9A87), outlineVariant = Color(0xFF465443),
-    inverseSurface = Color(0xFFE6EDE0), inverseOnSurface = Color(0xFF293228),
-    inversePrimary = Color(0xFF315F29), surfaceTint = Color(0xFFA9D598),
+    background = Color(0xFF101010), onBackground = Color(0xFFF0F0F0),
+    surface = Color(0xFF101010), onSurface = Color(0xFFF0F0F0),
+    surfaceVariant = Color(0xFF333333), onSurfaceVariant = Color(0xFFBDBDBD),
+    surfaceContainerLowest = Color(0xFF0C0C0C),
+    surfaceContainerLow = Color(0xFF1C1C1C),
+    surfaceContainer = Color(0xFF242424),
+    surfaceContainerHigh = Color(0xFF2C2C2C),
+    surfaceContainerHighest = Color(0xFF353535),
+    outline = Color(0xFF939393), outlineVariant = Color(0xFF505050),
+    inverseSurface = Color(0xFFE6E6E6), inverseOnSurface = Color(0xFF292929),
+    inversePrimary = Color(0xFF454545), surfaceTint = Color(0xFFE6E6E6),
 )
 
 private val HeadingFont = FontFamily(Font(R.font.barlow_semi_condensed_semibold, FontWeight.SemiBold))

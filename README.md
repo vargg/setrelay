@@ -1,6 +1,6 @@
 # SetRelay
 
-SetRelay lets you prepare a workout on your Mac, log sets offline on Android, and sync the completed session back to a Git-friendly YAML file.
+SetRelay lets you prepare a workout on your computer, log sets offline on Android, and sync the completed session back to a Git-friendly YAML file.
 
 ## Build and pair
 
@@ -17,9 +17,9 @@ For regular use, run the CLI against your separate workout data directory. Start
 ./bin/setrelay serve --data-dir "$HOME/notes/workoutlog" --pair
 ```
 
-Open **Connection → Scan QR code** and point the phone at the terminal. The QR expires after five minutes. The app verifies the server, pairs, and downloads the plan and latest results. If SetRelay finds multiple network addresses, pass `--pair-address HOST:PORT` using the address the phone can reach. Restart with `--pair` for another code. For routine use after pairing, start the server with `serve --data-dir DIR`.
+Open **Sync → Scan QR code** and point the phone at the terminal. The QR expires after five minutes. The app verifies the server, pairs, and downloads the plan and previous sets. If SetRelay finds multiple network addresses, pass `--pair-address HOST:PORT` using the address the phone can reach. Restart with `--pair` for another code. For routine use after pairing, start the server with `serve --data-dir DIR`.
 
-Phones upgrading from file-based pairing need to scan once. Existing drafts and pending workouts remain on the phone. Use **Connection → Sync** to upload them when ready. If the same server moves to a new address, update the address under **Connection**.
+Phones upgrading from file-based pairing need to scan once. Existing drafts and pending workouts remain on the phone. Use **Sync → Sync now** to upload them when ready. If the same server moves to a new address, use **Sync → Edit server address**.
 
 ## Test on an Android phone
 
@@ -34,41 +34,41 @@ Phones upgrading from file-based pairing need to scan once. Existing drafts and 
    "$ADB" install -r android/app/build/outputs/apk/debug/app-debug.apk
    ```
 
-3. Start a test server using a copy of the plan, so the sample workout lands in a temporary folder. Keep this terminal open while testing.
+3. Start a test server using the bundled synthetic plan, so the sample workout lands in a temporary folder. Keep this terminal open while testing.
 
    ```sh
    TEST_DATA="$(mktemp -d)"
-   cp "$HOME/notes/workoutlog/plan.yaml" "$TEST_DATA/"
+   cp internal/relay/testdata/plan.yaml "$TEST_DATA/"
    ./bin/setrelay serve --data-dir "$TEST_DATA" --pair
    ```
 
-4. Put the phone and Mac on the same Wi-Fi. Open **SetRelay → Connection → Scan QR code** and scan the QR in the terminal. You should see workouts under **Plan** and a timestamp under **Connection** after the first download.
+4. Put the phone and your computer on the same Wi-Fi. Open **SetRelay → Sync → Scan QR code** and scan the QR in the terminal. You should see workouts under **Plan** and a timestamp under **Sync** after the first download.
 
-   This temporary server starts with a plan and no workout history. **Latest results** fills in after the first workout syncs. For your full exercise history, run the server against `~/notes/workoutlog` as described above.
+   This temporary server starts with a plan and no workout history. **Previous sets** fills in after the first workout syncs. To see previous sets from your archive, run the server against `~/notes/workoutlog` as described above.
 
 5. Turn on airplane mode and verify Wi-Fi is off. Start a workout and save one set. Open **Settings → Apps → SetRelay → Force stop**, then reopen SetRelay and tap **Resume workout** to check that the set is still there. Tap **Review**, then **Finish workout**. The workout should show **Pending sync**.
 
-6. Turn airplane mode off and reconnect to Wi-Fi. Open **Connection** and tap **Sync** twice. The phone should show **Synced** under **Workouts**, and the server should print one new YAML path under the temporary data directory. Edit the set’s reps in that YAML, sync again, and check the corrected value under **Plan → Latest results**.
+6. Turn airplane mode off and reconnect to Wi-Fi. Open **Sync** and tap **Sync now** twice. The phone should show **Synced** under **History**, and the server should print one new YAML path under the temporary data directory. Edit the set’s reps in that YAML, sync again, and check the corrected value under **History → Previous sets**.
 
 ## Log and sync
 
-1. Under **Plan**, tap a workout title to review all its exercises, then tap **Start workout**. Open **Workout details** to change the workout date or set target and to read the warm-up and instructions. You can change the workout date before its first upload.
-2. Enter reps and save each working set. The first set uses the latest downloaded load when available. An exercise can be swapped or skipped before it has recorded sets.
-3. Tap **Review**, then **Finish workout**. Under **Workouts**, the session shows its upload status.
-4. Open **Connection** and tap **Sync** while the Mac is reachable. The server prints the saved YAML path. Correct a synced set in that file while keeping `submission_sha256` intact. The next sync refreshes **Latest results**.
+1. Under **Plan**, tap a workout to preview its exercises and targets. Tap **Start workout** to log it for today, or use **Log for another date** to enter a past session. The workout date determines which dated set targets apply.
+2. Enter reps and save each working set. The editor focuses on one exercise. **Exercises** opens the full list, lets you switch or add an exercise, and leads to **Workout details** for the date, set target, and warm-up. Use **Exercise options** to swap or skip an exercise before recording sets for it.
+3. Reps change by one. For load or assistance, the buttons use the increment shown beside the field. Change it under **Settings → Load increment**, or type the exact weight directly.
+4. Tap **Review**, then **Finish workout**. **History** shows the completed workout and its upload status. Use **Sync → Sync now** to send it to the SetRelay server. Server-side corrections appear under **History → Previous sets** after a refresh.
 
-To remove a workout before its first upload attempt, open it under **Workouts** and tap **Delete workout**. Use **Discard workout** while a workout is still in progress. If an upload was attempted, sync again to confirm what the server saved.
+To remove a completed workout before its first upload attempt, open it in **History** and tap **Delete workout**. To discard an active workout, open **Exercises → Discard workout** and confirm. If an upload was attempted, sync again to confirm what the server saved.
 
-**Connection → Reset app data** clears the cached plan, pairing, and all workouts stored on the phone, including unsynced workouts. Workouts already saved on your Mac stay there. Scan a QR code to pair again.
+**Settings → Phone data → Clear phone data** clears pairing, downloaded data, local drafts and history, and app preferences. Unsynced workouts may exist only on the phone. Scan a QR code to pair again.
 
-You can choose any workout on any date. A dated `set_overrides` rule applies on its own dates. On other days, the workout uses its default set count. Older plans can retain their `block` stanza for reference.
+See the [Android screen and use-case guide](docs/android-ux.md) for the rest of the app flows.
 
 ## Use two phones with one server
 
 Pair the first phone, then restart the server with `--pair` and the same data directory to get a fresh QR code for the second phone. The first phone stays paired. Both phones can use **Sync** with the same server.
 
-- Each phone keeps its own drafts, pending uploads, and **Workouts** list. Both download the same plan and see results from the shared archive in **Latest results** after syncing.
-- If both phones log workout A on the same date, the server saves two separate records. If both describe the same real workout, keep the intended record in the server's YAML archive. **Latest results** uses the workout date first and then the completion time for workouts logged on the same day.
+- Each phone keeps its own drafts, pending uploads, and **History** list. Both download the same plan and see results from the shared archive in **Previous sets** after syncing.
+- If both phones log workout A on the same date, the server saves two separate records. If both describe the same real workout, keep the intended record in the server's YAML archive. **Previous sets** uses the workout date first and then the completion time for workouts logged on the same day.
 - Retrying an upload of the same record is safe. If the same unique session ID arrives with different contents, the server keeps the saved YAML and the phone shows **Conflict**.
 
 ## Convert older CSV workouts

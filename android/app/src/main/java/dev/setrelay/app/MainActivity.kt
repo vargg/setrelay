@@ -74,21 +74,26 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+// The saved navigation state uses enum names, including those from older app versions.
 private enum class Tab(val label: Int, val icon: Int) {
     PLAN(R.string.plan, R.drawable.ic_plan),
-    HISTORY(R.string.workouts, R.drawable.ic_history),
-    CONNECTION(R.string.connection, R.drawable.ic_connection),
+    HISTORY(R.string.history, R.drawable.ic_history),
+    CONNECTION(R.string.sync_tab, R.drawable.ic_connection),
 }
 
-private enum class Detail { WORKOUT, REVIEW, PICKER, LATEST }
+private enum class Detail(val needsDraft: Boolean = false) {
+    PREVIEW, WORKOUT(true), EXERCISES(true), WORKOUT_DETAILS(true), REVIEW(true),
+    PICKER(true), LATEST, SERVER_ADDRESS, SETTINGS,
+}
 
 @Composable
 private fun RelayScreen(model: RelayViewModel) {
     val state by model.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(Tab.PLAN) }
     var detail by rememberSaveable { mutableStateOf<Detail?>(null) }
+    var previewId by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeId by rememberSaveable { mutableStateOf<Long?>(null) }
     var swapEntryId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var addedIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     var workoutKey by rememberSaveable { mutableStateOf<String?>(null) }
     val screenState = rememberSaveableStateHolder()
     val snackbar = remember { SnackbarHostState() }
@@ -97,6 +102,10 @@ private fun RelayScreen(model: RelayViewModel) {
     val draft = local?.draft
     val draftId = draft?.session?.uuid
     val selected = state.selected
+    val preview = local?.snapshot?.workouts?.firstOrNull { it.id == previewId }
+    val active = draft?.exercises?.firstOrNull { it.row.id == activeId }
+        ?: draft?.nextUnfinishedExercise() ?: draft?.exercises?.firstOrNull()
+
     LaunchedEffect(state.message) {
         state.message?.let {
             snackbar.showSnackbar(it)
@@ -106,12 +115,12 @@ private fun RelayScreen(model: RelayViewModel) {
     LaunchedEffect(draftId, local != null, state.busy) {
         if (local != null && !state.busy) {
             val previous = workoutKey
-            if (previous != null && previous != draftId) screenState.removeState(previous)
-            workoutKey = draftId
-            if (draftId == null) {
-                if (detail != Detail.LATEST) detail = null
-                addedIndex = null
+            if (previous != null && previous != draftId) {
+                screenState.removeState(previous)
+                activeId = null
             }
+            workoutKey = draftId
+            if (draftId == null && detail?.needsDraft == true) detail = null
         }
     }
     LaunchedEffect(selected?.session?.uuid) {
@@ -124,25 +133,33 @@ private fun RelayScreen(model: RelayViewModel) {
     LaunchedEffect(state.busy, choice) {
         if (!state.busy && choice != null) {
             if (choice.sessionId == draftId) {
-                addedIndex = choice.addedIndex
+                choice.addedIndex?.let { activeId = draft?.exercises?.getOrNull(it)?.row?.id }
                 if (detail == Detail.PICKER) detail = Detail.WORKOUT
             }
             model.acknowledgeExerciseChoice()
         }
     }
-
-    val visibleDetail = detail.takeIf {
-        if (it == Detail.LATEST) local?.snapshot != null else draft != null
+    val unavailable = stringResource(R.string.workout_unavailable)
+    LaunchedEffect(detail, preview, state.busy, local != null) {
+        if (detail == Detail.PREVIEW && preview == null && local != null && !state.busy) {
+            detail = null
+            snackbar.showSnackbar(unavailable)
+        }
     }
+
+    val visibleDetail = detail.takeIf { it?.needsDraft != true || draft != null }
     val back = {
         when {
             selected != null -> model.close()
-            visibleDetail == Detail.PICKER || visibleDetail == Detail.REVIEW -> detail = Detail.WORKOUT
+            visibleDetail == Detail.PICKER -> detail = if (swapEntryId == null) Detail.EXERCISES else Detail.WORKOUT
+            visibleDetail == Detail.WORKOUT_DETAILS -> detail = Detail.EXERCISES
+            visibleDetail == Detail.EXERCISES || visibleDetail == Detail.REVIEW -> detail = Detail.WORKOUT
             detail != null -> detail = null
             else -> tab = Tab.PLAN
         }
     }
     val showTabs = selected == null && visibleDetail == null
+    val showSync = { detail = null; tab = Tab.CONNECTION }
     BackHandler(!showTabs || tab != Tab.PLAN, onBack = back)
 
     Scaffold(
@@ -150,23 +167,25 @@ private fun RelayScreen(model: RelayViewModel) {
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            RelayToolbar(
+            if (showTabs) SettingsToolbar { detail = Detail.SETTINGS }
+            else RelayToolbar(
                 title = when {
                     selected != null -> stringResource(R.string.workout_summary)
+                    visibleDetail == Detail.PREVIEW -> preview?.name.orEmpty()
                     visibleDetail == Detail.REVIEW -> stringResource(R.string.review_workout)
-                    visibleDetail == Detail.LATEST -> stringResource(R.string.latest_results)
+                    visibleDetail == Detail.LATEST -> stringResource(R.string.previous_sets)
+                    visibleDetail == Detail.EXERCISES -> stringResource(R.string.exercises)
+                    visibleDetail == Detail.WORKOUT_DETAILS -> stringResource(R.string.workout_details)
+                    visibleDetail == Detail.SETTINGS -> stringResource(R.string.settings)
+                    visibleDetail == Detail.SERVER_ADDRESS -> stringResource(R.string.server_address)
                     visibleDetail == Detail.PICKER -> stringResource(
                         if (swapEntryId == null) R.string.add_exercise else R.string.swap_exercise,
                     )
-                    visibleDetail == Detail.WORKOUT -> draft?.workout?.name.orEmpty()
-                    else -> stringResource(when (tab) {
-                        Tab.PLAN -> R.string.training_plan
-                        Tab.HISTORY -> R.string.workouts
-                        Tab.CONNECTION -> R.string.connection
-                    })
+                    else -> draft?.workout?.name.orEmpty()
                 },
-                back = back.takeUnless { showTabs },
+                back = back,
                 progress = draft?.targetProgress().takeIf { visibleDetail == Detail.WORKOUT },
+                exercises = { detail = Detail.EXERCISES }.takeIf { visibleDetail == Detail.WORKOUT && !state.busy },
                 review = { detail = Detail.REVIEW }.takeIf { visibleDetail == Detail.WORKOUT && !state.busy },
             )
         },
@@ -175,6 +194,43 @@ private fun RelayScreen(model: RelayViewModel) {
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             when {
                 selected != null -> SavedWorkout(selected, state.busy, model)
+                visibleDetail == Detail.PREVIEW && preview != null -> WorkoutPreview(
+                    preview, local.snapshot?.workouts.orEmpty().count { it.name == preview.name } > 1,
+                    draft != null, state.busy,
+                    begin = { date ->
+                        model.begin(preview, date) {
+                            activeId = null
+                            if (detail == Detail.PREVIEW) detail = Detail.WORKOUT
+                        }
+                    },
+                    resume = { detail = Detail.WORKOUT },
+                )
+                visibleDetail == Detail.SETTINGS -> SettingsScreen(
+                    state.loadIncrement, state.busy, model::saveLoadIncrement,
+                    reset = { model.reset(showSync) },
+                )
+                visibleDetail == Detail.SERVER_ADDRESS -> ServerAddressScreen(
+                    state.connection, state.busy, state.connectionError,
+                    save = { host, port -> model.saveAddress(host, port, showSync) },
+                    dismissError = model::dismissAddressError,
+                )
+                visibleDetail == Detail.LATEST -> PreviousSetsScreen(local?.snapshot, showSync)
+                visibleDetail == Detail.WORKOUT && draft != null && active != null -> {
+                    screenState.SaveableStateProvider(draft.session.uuid) {
+                        LogWorkout(
+                            draft, active, local.snapshot, state, model, select = { activeId = it },
+                            swap = { swapEntryId = it; detail = Detail.PICKER },
+                        )
+                    }
+                }
+                visibleDetail == Detail.EXERCISES && draft != null -> WorkoutExercises(
+                    draft, active, state.busy, state.rest?.takeIf { it.sessionId == draftId },
+                    select = { activeId = it; detail = Detail.WORKOUT },
+                    add = { swapEntryId = null; detail = Detail.PICKER },
+                    details = { detail = Detail.WORKOUT_DETAILS },
+                    discard = { model.discard(draft.session.uuid) },
+                )
+                visibleDetail == Detail.WORKOUT_DETAILS && draft != null -> WorkoutDetails(draft, state.busy, model)
                 visibleDetail == Detail.REVIEW && draft != null -> ReviewWorkout(
                     draft, true, state.busy, changeDate = { model.changeDate(draft.session.uuid, it) },
                     finish = { model.finish(draft.session.uuid) },
@@ -183,48 +239,31 @@ private fun RelayScreen(model: RelayViewModel) {
                     remember(local.snapshot, draft.plan) {
                         pickerCatalog(local.snapshot?.catalog.orEmpty(), draft.plan.catalog)
                     },
-                    state.busy,
-                    choose = { model.choose(swapEntryId, it) },
+                    state.busy, choose = { model.choose(swapEntryId, it) },
                 )
-                visibleDetail == Detail.WORKOUT && draft != null -> screenState.SaveableStateProvider(draft.session.uuid) {
-                    LogWorkout(draft, local.snapshot, state, model, addedIndex, { addedIndex = null }) {
-                        swapEntryId = it
-                        detail = Detail.PICKER
-                    }
-                }
-                visibleDetail == Detail.LATEST && local?.snapshot != null -> LatestScreen(local.snapshot)
-                tab == Tab.CONNECTION -> screenState.SaveableStateProvider(tab.name) {
-                    ConnectionScreen(
-                        connection = state.connection,
-                        busy = state.busy,
-                        syncing = state.syncing,
-                        pendingCount = local?.history?.count { it.state == PENDING || it.state == FROZEN } ?: 0,
-                        error = state.connectionError,
-                        save = model::saveAddress,
-                        sync = model::sync,
-                        scan = scan,
-                        reset = model::reset,
-                        dismissError = model::dismissConnectionError,
-                    )
-                }
+                tab == Tab.CONNECTION -> SyncScreen(
+                    connection = state.connection, busy = state.busy, active = state.activeConnectionAction,
+                    pendingCount = local?.history?.count { it.state == PENDING || it.state == FROZEN },
+                    error = state.connectionError,
+                    editAddress = { model.dismissAddressError(); detail = Detail.SERVER_ADDRESS },
+                    sync = model::sync, scan = scan,
+                )
                 local == null -> if (state.busy) {
                     CircularProgressIndicator(Modifier.align(Alignment.Center))
                 } else {
                     Text(stringResource(R.string.storage_unavailable), Modifier.padding(20.dp))
                 }
                 tab == Tab.HISTORY -> screenState.SaveableStateProvider(tab.name) {
-                    HistoryScreen(local.history, state.busy, model::open, showPlan = { tab = Tab.PLAN })
+                    HistoryScreen(
+                        local.history, state.busy, model::open, showPlan = { tab = Tab.PLAN },
+                        showPrevious = { detail = Detail.LATEST },
+                    )
                 }
                 else -> screenState.SaveableStateProvider(tab.name) {
                     PlanScreen(
                         local.snapshot, local.history, draft, state.busy, state.connection.paired,
-                        begin = { workout, date ->
-                            detail = Detail.WORKOUT
-                            model.begin(workout, date)
-                        },
-                        resume = { detail = Detail.WORKOUT },
-                        showLatest = { detail = Detail.LATEST },
-                        showConnection = { tab = Tab.CONNECTION },
+                        preview = { previewId = it.id; detail = Detail.PREVIEW },
+                        resume = { detail = Detail.WORKOUT }, showSync = showSync,
                     )
                 }
             }
@@ -274,9 +313,32 @@ private fun RelayNavigation(tab: Tab, select: (Tab) -> Unit) {
 }
 
 @Composable
-private fun RelayToolbar(title: String, back: (() -> Unit)?, progress: TargetProgress?, review: (() -> Unit)?) {
+private fun SettingsToolbar(settings: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surface) {
+        Box(
+            Modifier.fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                .padding(end = 12.dp).heightIn(min = ControlHeight),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            IconButton(onClick = settings) {
+                RelayIcon(R.drawable.ic_settings, stringResource(R.string.settings))
+            }
+        }
+    }
+}
+
+@Composable
+private fun RelayToolbar(
+    title: String,
+    back: () -> Unit,
+    progress: TargetProgress?,
+    exercises: (() -> Unit)?,
+    review: (() -> Unit)?,
+) {
     val density = LocalDensity.current
-    val compact = progress != null && density.fontScale >= 1.3f && WindowInsets.ime.getBottom(density) > 0
+    val keyboardOpen = WindowInsets.ime.getBottom(density) > 0
+    val stackActions = density.fontScale >= 1.3f
     Surface(color = MaterialTheme.colorScheme.surface) {
         Column(
             Modifier.fillMaxWidth().windowInsetsPadding(
@@ -284,26 +346,35 @@ private fun RelayToolbar(title: String, back: (() -> Unit)?, progress: TargetPro
             ),
         ) {
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = if (back == null) 20.dp else 4.dp, end = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Modifier.fillMaxWidth().heightIn(min = ControlHeight).padding(start = 4.dp, end = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (back != null) IconButton(onClick = back) {
-                    RelayIcon(R.drawable.ic_back, stringResource(R.string.back))
-                }
+                IconButton(onClick = back) { RelayIcon(R.drawable.ic_back, stringResource(R.string.back)) }
                 Text(
                     title, Modifier.weight(1f).padding(vertical = 6.dp).semantics { heading() },
-                    style = MaterialTheme.typography.headlineSmall, maxLines = if (compact) 1 else 2,
+                    style = MaterialTheme.typography.headlineSmall, maxLines = if (keyboardOpen) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (progress != null) TextButton(
-                    onClick = { review?.invoke() }, enabled = review != null, modifier = Modifier.heightIn(min = ControlHeight),
-                ) {
-                    Text(stringResource(R.string.review))
-                }
+                if (progress != null && !stackActions) LoggingActions(exercises, review)
             }
-            if (progress != null && !compact) WorkoutProgress(progress)
+            if (progress != null && !keyboardOpen) {
+                if (stackActions) Row(Modifier.align(Alignment.End).padding(end = 8.dp)) {
+                    LoggingActions(exercises, review)
+                }
+                WorkoutProgress(progress)
+            }
         }
+    }
+}
+
+@Composable
+private fun LoggingActions(exercises: (() -> Unit)?, review: (() -> Unit)?) {
+    TextButton(onClick = { exercises?.invoke() }, enabled = exercises != null, modifier = Modifier.heightIn(min = ControlHeight)) {
+        Text(stringResource(R.string.exercises))
+    }
+    TextButton(onClick = { review?.invoke() }, enabled = review != null, modifier = Modifier.heightIn(min = ControlHeight)) {
+        Text(stringResource(R.string.review))
     }
 }
 

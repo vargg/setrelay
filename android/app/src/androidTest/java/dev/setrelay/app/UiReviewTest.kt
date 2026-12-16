@@ -1,6 +1,8 @@
 package dev.setrelay.app
 
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -9,16 +11,22 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.math.BigDecimal
 import java.time.LocalDate
 import java.util.Locale
 
@@ -28,46 +36,77 @@ class UiReviewTest {
     val rule = createComposeRule()
 
     @Test
-    fun planDisclosureDoesNotStartAndExplicitButtonDoes() {
-        val snapshot = snapshot()
-        var started: String? = null
+    fun planRowsOpenPreviewWithoutStarting() {
+        var preview: Workout? = null
         rule.setContent {
             RelayTheme {
-                PlanScreen(
-                    snapshot, emptyList(), null, busy = false, paired = true,
-                    begin = { workout, _ -> started = workout.id },
-                    resume = {}, showLatest = {}, showConnection = {},
-                )
+                PlanScreen(snapshot(), emptyList(), null, busy = false, paired = true,
+                    preview = { preview = it }, resume = {}, showSync = {})
             }
         }
 
-        rule.onNodeWithText("Front squat").assertDoesNotExist()
-        rule.onNodeWithText("A · Full body").performClick()
-        assertEquals(null, started)
-        rule.onNodeWithText("Front squat", substring = true).performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("Start workout").performScrollTo().performClick()
-        assertEquals("A", started)
+        rule.onNodeWithText("Front squat", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Start workout").assertDoesNotExist()
+        rule.onNodeWithText("Log for another date").assertDoesNotExist()
+        rule.onNodeWithText("Full body").performClick()
+        assertEquals("A", preview?.id)
     }
 
     @Test
-    fun activeDraftOffersResumeAndPreventsAnotherStart() {
+    fun duplicateWorkoutNamesShowScheduleWithoutRawIds() {
         val snapshot = snapshot()
-        var resumed = false
+        val first = snapshot.workouts.single()
+        val second = first.copy(id = "B", weekday = "Friday")
         rule.setContent {
             RelayTheme {
-                PlanScreen(
-                    snapshot, emptyList(), draft(snapshot), busy = false, paired = true,
-                    begin = { _, _ -> error("A second draft must not start") },
-                    resume = { resumed = true }, showLatest = {}, showConnection = {},
-                )
+                PlanScreen(snapshot.copy(workouts = listOf(first, second)), emptyList(), null, false, true,
+                    preview = {}, resume = {}, showSync = {})
             }
         }
 
-        rule.onNodeWithText("Resume this workout before starting another, or open it and choose Discard workout.")
-            .assertIsDisplayed()
-        rule.onNodeWithText("Start workout").assertIsNotEnabled()
+        rule.onAllNodesWithText("Full body").assertCountEquals(2)
+        rule.onNodeWithText("Suggested day: Monday").assertIsDisplayed()
+        rule.onNodeWithText("Suggested day: Friday").assertIsDisplayed()
+        rule.onNodeWithText("A").assertDoesNotExist()
+        rule.onNodeWithText("B").assertDoesNotExist()
+    }
+
+    @Test
+    fun previewShowsExercisesAndStartsFromTodayByDefault() {
+        val workout = snapshot().workouts.single()
+        var date: LocalDate? = null
+        rule.setContent {
+            RelayTheme {
+                WorkoutPreview(workout, false, hasDraft = false, busy = false, begin = { date = it }, resume = {})
+            }
+        }
+
+        rule.onNodeWithText("Log for another date").performClick()
+        rule.onNodeWithText("Cancel").performClick()
+        assertEquals(null, date)
+        rule.onNodeWithText("Start workout").assertIsEnabled().performClick()
+        assertEquals(LocalDate.now(), date)
+    }
+
+    @Test
+    fun activeDraftOffersResumeFromPlanAndPreview() {
+        val snapshot = snapshot()
+        var resumed = 0
+        var opened by mutableStateOf(false)
+        rule.setContent {
+            RelayTheme {
+                if (opened) WorkoutPreview(snapshot.workouts.single(), false, hasDraft = true, busy = false,
+                    begin = { error("A second draft must not start") }, resume = { resumed++ })
+                else PlanScreen(snapshot, emptyList(), draft(snapshot), busy = false, paired = true,
+                    preview = { opened = true }, resume = { resumed++ }, showSync = {})
+            }
+        }
+
         rule.onNodeWithText("Resume workout").performClick()
-        assertTrue(resumed)
+        rule.onNode(hasText("Full body") and hasClickAction()).performScrollTo().performClick()
+        rule.onNodeWithText("Start workout").assertDoesNotExist()
+        rule.onNodeWithText("Resume workout").performClick()
+        assertEquals(2, resumed)
     }
 
     @Test
@@ -91,7 +130,7 @@ class UiReviewTest {
                     changeLoad = { load.value = it },
                     busy = false,
                     rest = null,
-                    maxHeight = ControlHeight * 10,
+                    increment = BigDecimal(DEFAULT_LOAD_INCREMENT),
                     save = { saved = it },
                     remove = { _, _ -> },
                     cancelEdit = {},
@@ -100,7 +139,7 @@ class UiReviewTest {
         }
 
         rule.onNodeWithText("3 sets · 6–10 reps · Planned 50 kg").assertIsDisplayed()
-        rule.onNodeWithText("Previous workout", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Previous sets", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Save set").assertIsNotEnabled()
         rule.onNodeWithContentDescription("Reps").performTextInput("8")
         rule.onNodeWithText("Save set").assertIsEnabled().performClick()
@@ -116,7 +155,7 @@ class UiReviewTest {
                 SetEditor(
                     entry = entry, slot = null, previous = null, editing = savedSet, target = 3,
                     reps = "0", changeReps = {}, kg = "55", changeLoad = {}, busy = false, rest = null,
-                    maxHeight = ControlHeight * 10, save = {}, remove = { _, _ -> }, cancelEdit = {},
+                    increment = BigDecimal(DEFAULT_LOAD_INCREMENT), save = {}, remove = { _, _ -> }, cancelEdit = {},
                 )
             }
         }
@@ -134,20 +173,65 @@ class UiReviewTest {
         var retries = 0
         rule.setContent {
             RelayTheme {
-                ConnectionScreen(
+                SyncScreen(
                     connection = Connection("192.168.1.2", 8443, paired = true),
-                    busy = false,
-                    syncing = false,
-                    pendingCount = 1,
-                    error = ConnectionError(ConnectionAction.SYNC, "Could not sync with your Mac."),
-                    save = { _, _ -> }, sync = { retries++ }, scan = {}, reset = {}, dismissError = {},
+                    busy = false, active = null, pendingCount = 1,
+                    error = ConnectionError(ConnectionAction.SYNC, "Could not sync with the SetRelay server."),
+                    editAddress = {}, sync = { retries++ }, scan = {},
                 )
             }
         }
 
-        rule.onNodeWithText("Could not sync with your Mac.").assertIsDisplayed()
+        rule.onNodeWithText("Could not sync with the SetRelay server.").assertIsDisplayed()
         rule.onNodeWithText("Retry sync").performClick()
         assertEquals(1, retries)
+    }
+
+    @Test
+    fun customIncrementIsVisibleAndChangesAssistanceExactly() {
+        var load by mutableStateOf("12.5")
+        rule.setContent {
+            RelayTheme {
+                SetEditor(
+                    entry = LoggedExercise(exerciseRow().copy(loadType = ASSISTANCE), emptyList()),
+                    slot = null, previous = null, editing = null, target = 3,
+                    reps = "8", changeReps = {}, kg = load, changeLoad = { load = it },
+                    busy = false, rest = null, increment = BigDecimal("1.25"),
+                    save = {}, remove = { _, _ -> }, cancelEdit = {},
+                )
+            }
+        }
+
+        val step = formatLoadIncrement(BigDecimal("1.25"))
+        rule.onNodeWithText("Step: $step kg").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Increase assistance by $step kg").performClick()
+        rule.onNodeWithContentDescription("Assistance (kg)").assertTextContains("13.75")
+        rule.onNodeWithContentDescription("Decrease assistance by $step kg").performClick()
+        assertEquals("12.5", load)
+    }
+
+    @Test
+    fun settingsValidatesIncrementAndConfirmsReset() {
+        var increment by mutableStateOf(BigDecimal(DEFAULT_LOAD_INCREMENT))
+        var resets = 0
+        rule.setContent {
+            RelayTheme { SettingsScreen(increment, false, { increment = it }, { resets++ }) }
+        }
+
+        rule.onNodeWithText("Load increment · ${formatLoadIncrement(increment)} kg").performClick()
+        rule.onNodeWithText(formatLoadIncrement(increment)).performTextReplacement("0")
+        rule.onNodeWithText("Save").assertIsNotEnabled()
+        rule.onNodeWithText("0").performTextReplacement("1,25")
+        rule.onNodeWithText("Save").performClick()
+        assertEquals(BigDecimal("1.25"), increment)
+
+        rule.onNodeWithText("Clear phone data").performClick()
+        rule.onNodeWithText("Cancel").performClick()
+        assertEquals(0, resets)
+        rule.onNodeWithText("Clear phone data").performClick()
+        rule.onAllNodesWithText("Clear phone data").fetchSemanticsNodes().also { assertEquals(3, it.size) }
+        rule.onAllNodesWithText("Clear phone data")[2].performClick()
+        assertEquals(1, resets)
     }
 
     @Test

@@ -8,7 +8,7 @@ import java.time.LocalDate
 internal const val SCHEMA_VERSION = 1
 internal val WORKOUT_SET_TARGETS = 1..100
 internal val REST_SECONDS = 1..600
-internal const val STEP_KG = "2.5"
+internal const val DEFAULT_LOAD_INCREMENT = "2.5"
 internal const val BODYWEIGHT = "bodyweight"
 internal const val RESISTANCE = "resistance"
 internal const val ASSISTANCE = "assistance"
@@ -46,12 +46,18 @@ internal fun validLoad(loadType: String, kg: String?): Boolean = when (loadType)
     else -> false
 }
 
+internal fun parseLoadIncrement(text: String): BigDecimal? =
+    text.trim().replace(',', '.').takeIf(decimalKg::matches)
+        ?.toBigDecimal()?.takeIf { it.signum() > 0 }?.stripTrailingZeros()
+
 // Steps a typed load by delta kilograms. Unparseable or negative text counts as zero, and
-// a step that would exceed the nine integer digits validLoad accepts leaves the text unchanged.
+// a step outside the supported load format leaves the text unchanged.
 internal fun stepLoad(current: String, delta: BigDecimal): String {
-    val value = current.trim().replace(',', '.').toBigDecimalOrNull()?.takeIf { it.signum() >= 0 } ?: BigDecimal.ZERO
+    val value = current.trim().replace(',', '.').toBigDecimalOrNull()
+        ?.takeIf { it.signum() >= 0 } ?: BigDecimal.ZERO
+    if (value.precision().toLong() - value.scale() > 9 || value.stripTrailingZeros().scale() > 9) return current
     val next = (value + delta).max(BigDecimal.ZERO).stripTrailingZeros()
-    return if (next.precision() - next.scale() > 9) current else next.toPlainString()
+    return next.toPlainString().takeIf(decimalKg::matches) ?: current
 }
 
 internal data class Slot(

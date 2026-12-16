@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.math.BigDecimal
 import java.time.LocalDate
 import java.util.UUID
 import javax.net.ssl.SSLException
@@ -22,9 +23,10 @@ internal data class RelayState(
     val connection: Connection = Connection(),
     val selected: LoggedWorkout? = null,
     val busy: Boolean = false,
-    val syncing: Boolean = false,
+    val activeConnectionAction: ConnectionAction? = null,
     val message: String? = null,
     val connectionError: ConnectionError? = null,
+    val loadIncrement: BigDecimal = BigDecimal(DEFAULT_LOAD_INCREMENT),
     val rest: RestTimer? = null,
     val savedSet: SavedSet? = null,
     val exerciseChoice: ExerciseChoice? = null,
@@ -49,14 +51,22 @@ internal data class ExerciseChoice(val sessionId: String, val addedIndex: Int?)
 internal class RelayViewModel(application: Application) : AndroidViewModel(application) {
     private val store = WorkoutStore(RelayDatabase.open(application))
     private val sync = Sync(application, store)
+    private val settings = application.getSharedPreferences("app_settings", Application.MODE_PRIVATE)
     private val mutable = MutableStateFlow(RelayState())
     val state = mutable.asStateFlow()
 
     init {
-        action {}
+        action {
+            val saved = withContext(Dispatchers.IO) { settings.getString("load_increment_kg", null) }
+            val increment = saved?.let(::parseLoadIncrement) ?: BigDecimal(DEFAULT_LOAD_INCREMENT)
+            mutable.update { it.copy(loadIncrement = increment) }
+        }
     }
 
-    fun begin(workout: Workout, date: LocalDate) = action { store.begin(workout.id, date) }
+    fun begin(workout: Workout, date: LocalDate, started: () -> Unit) = action {
+        store.begin(workout.id, date)
+        started()
+    }
     fun changeDate(id: String, date: LocalDate) = action { store.changeDate(id, date) }
     fun changeTarget(id: String, target: Int?) = action { store.changeTarget(id, target) }
     fun record(id: Long, position: Int?, reps: String, kg: String) {
@@ -78,7 +88,10 @@ internal class RelayViewModel(application: Application) : AndroidViewModel(appli
         mutable.update { if (it.savedSet?.id == id) it.copy(savedSet = null) else it }
     }
     fun removeSet(id: Long, position: Int) = action { store.removeSet(id, position) }
-    fun skip(id: Long, skipped: Boolean) = action { store.skip(id, skipped) }
+    fun skip(id: Long, skipped: Boolean, saved: () -> Unit = {}) = action {
+        store.skip(id, skipped)
+        saved()
+    }
     fun choose(id: Long?, exercise: Exercise) = action {
         val draft = checkNotNull(mutable.value.local?.draft)
         if (id == null) store.addExercise(exercise) else store.substitute(id, exercise)
@@ -111,36 +124,61 @@ internal class RelayViewModel(application: Application) : AndroidViewModel(appli
     fun dismissMessage(message: String) {
         mutable.update { if (it.message == message) it.copy(message = null) else it }
     }
-    fun pair(code: String) = action(syncing = true, connectionAction = ConnectionAction.PAIR) {
-        val message = withContext(Dispatchers.IO) {
+    fun pair(code: String) = action(connectionAction = ConnectionAction.PAIR) {
+        val downloaded = withContext(Dispatchers.IO) {
             sync.pair(code)
             try {
                 sync.downloadPlan()
-                getApplication<Application>().getString(R.string.pairing_complete)
+                true
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                getApplication<Application>().getString(R.string.pairing_refresh_failed)
+                false
             }
         }
-        mutable.update { it.copy(message = message) }
+        val resources = getApplication<Application>().resources
+        if (downloaded) {
+            mutable.update { it.copy(message = resources.getString(R.string.pairing_complete)) }
+        } else {
+            mutable.update {
+                it.copy(connectionError = ConnectionError(ConnectionAction.PAIR,
+                    resources.getString(R.string.pairing_refresh_failed)))
+            }
+        }
     }
     fun cameraPermissionMissing() {
-        mutable.update { it.copy(message = getApplication<Application>().getString(R.string.camera_permission_needed)) }
+        mutable.update {
+            it.copy(connectionError = ConnectionError(ConnectionAction.PAIR,
+                getApplication<Application>().getString(R.string.camera_permission_needed)))
+        }
     }
-    fun saveAddress(host: String, port: String) = action(connectionAction = ConnectionAction.ADDRESS) {
+    fun saveAddress(host: String, port: String, saved: () -> Unit) = action(connectionAction = ConnectionAction.ADDRESS) {
         withContext(Dispatchers.IO) { sync.saveAddress(host, port) }
         mutable.update { it.copy(message = getApplication<Application>().getString(R.string.address_saved)) }
+        saved()
     }
 
-    fun reset() = action {
-        withContext(Dispatchers.IO) { sync.clearConnection() }
-        store.reset()
-        mutable.update { it.copy(selected = null, rest = null, savedSet = null,
-            message = getApplication<Application>().getString(R.string.app_reset)) }
+    fun saveLoadIncrement(increment: BigDecimal) = action {
+        withContext(Dispatchers.IO) {
+            check(settings.edit().putString("load_increment_kg", increment.toPlainString()).commit())
+        }
+        mutable.update {
+            it.copy(loadIncrement = increment, message = getApplication<Application>().getString(R.string.load_increment_saved))
+        }
     }
 
-    fun sync() = action(syncing = true, connectionAction = ConnectionAction.SYNC) {
+    fun reset(cleared: () -> Unit) = action {
+        withContext(Dispatchers.IO) {
+            sync.clearConnection()
+            store.reset()
+            check(settings.edit().clear().commit())
+        }
+        mutable.update { it.copy(selected = null, rest = null, savedSet = null, exerciseChoice = null,
+            loadIncrement = BigDecimal(DEFAULT_LOAD_INCREMENT), message = getApplication<Application>().getString(R.string.app_reset)) }
+        cleared()
+    }
+
+    fun sync() = action(connectionAction = ConnectionAction.SYNC) {
         val result = withContext(Dispatchers.IO) { sync.run() }
         val resources = getApplication<Application>().resources
         val message = when {
@@ -155,18 +193,20 @@ internal class RelayViewModel(application: Application) : AndroidViewModel(appli
         mutable.update { it.copy(message = message) }
     }
 
-    fun dismissConnectionError() {
-        mutable.update { it.copy(connectionError = null) }
+    fun dismissAddressError() {
+        mutable.update { it.copy(connectionError = it.connectionError.takeUnless { error -> error?.action == ConnectionAction.ADDRESS }) }
     }
 
     @MainThread
     private fun action(
-        syncing: Boolean = false,
         connectionAction: ConnectionAction? = null,
         block: suspend () -> Unit,
     ) {
         if (mutable.value.busy) return
-        mutable.update { it.copy(busy = true, syncing = syncing, message = null, connectionError = null) }
+        mutable.update {
+            it.copy(busy = true, activeConnectionAction = connectionAction, message = null,
+                connectionError = it.connectionError.takeIf { connectionAction == null })
+        }
         viewModelScope.launch {
             try {
                 block()
@@ -197,7 +237,7 @@ internal class RelayViewModel(application: Application) : AndroidViewModel(appli
                             getApplication<Application>().getString(R.string.storage_refresh_failed)
                         },
                         busy = false,
-                        syncing = false,
+                        activeConnectionAction = null,
                     )
                 }
             }

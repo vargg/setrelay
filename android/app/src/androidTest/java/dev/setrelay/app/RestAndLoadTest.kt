@@ -29,6 +29,15 @@ class RestAndLoadTest {
     }
 
     @Test
+    fun customIncrementUsesSupportedPositiveDecimals() {
+        assertEquals(BigDecimal("1.25"), parseLoadIncrement(" 1,250 "))
+        assertEquals("58.75", stepLoad("57.5", requireNotNull(parseLoadIncrement("1.25"))))
+        for (invalid in listOf("", "0", "-1", "1e2", "0.0000000001", "1000000000")) {
+            assertNull(parseLoadIncrement(invalid))
+        }
+    }
+
+    @Test
     fun restSecondsIsOptionalAndBoundedInSnapshot() {
         assertNull(snapshotWithRest(null).workouts.single().restSeconds)
         assertEquals(90, snapshotWithRest("90").workouts.single().restSeconds)
